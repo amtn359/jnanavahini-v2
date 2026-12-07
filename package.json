@@ -1,0 +1,41 @@
+{
+  "name": "jnanavahini-v2",
+  "version": "2.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "css:build": "tailwindcss -i ./src/styles/app.css -o ./public/assets/css/app.css --minify",
+    "css:watch": "tailwindcss -i ./src/styles/app.css -o ./public/assets/css/app.css --watch",
+    "dev": "npm run css:build && wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src scripts tests",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "i18n:check": "node scripts/i18n-check.mjs",
+    "check": "npm run typecheck && npm run lint && npm run test:unit && npm run i18n:check",
+    "ai:eval": "tsx tests/ai-eval/run-eval.ts",
+    "deploy:staging": "npm run css:build && wrangler deploy --env staging",
+    "deploy:production": "npm run css:build && wrangler deploy --env production"
+  },
+  "dependencies": {
+    "@hono/zod-validator": "^0.4.3",
+    "hono": "^4.7.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@cloudflare/vitest-pool-workers": "^0.8.0",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@lhci/cli": "^0.14.0",
+    "@playwright/test": "^1.50.0",
+    "@tailwindcss/cli": "^4.0.0",
+    "eslint": "^9.20.0",
+    "prettier": "^3.5.0",
+    "tailwindcss": "^4.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.24.0",
+    "vitest": "^3.0.6",
+    "wrangler": "^4.0.0"
+  }
+}

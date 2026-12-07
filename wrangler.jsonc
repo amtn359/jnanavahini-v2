@@ -1,0 +1,101 @@
+{
+	// Jnanavahini Koppa — Platform v2
+	// Legacy Protection: NEVER modify yellow-night-aaf6 or D1 jnanavahini-db.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "jnanavahini-v2",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"observability": {
+		"enabled": true
+	},
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS"
+	},
+	"ai": {
+		"binding": "AI"
+	},
+	"triggers": {
+		"crons": [
+			"*/15 * * * *",
+			"30 18 * * *"
+		]
+	},
+	"vars": {
+		"ENVIRONMENT": "development",
+		"SITE_URL": "http://localhost:8787",
+		"ENABLE_PAID_FEATURES": "false"
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "jnanavahini-db-local",
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "MEDIA_BUCKET",
+			"bucket_name": "jnanavahini-media-local"
+		}
+	],
+	"env": {
+		"staging": {
+			"name": "jnanavahini-v2-staging",
+			"vars": {
+				"ENVIRONMENT": "staging",
+				"SITE_URL": "https://staging.jnanavahinikoppa.in",
+				"ENABLE_PAID_FEATURES": "false"
+			},
+			"routes": [
+				{
+					"pattern": "staging.jnanavahinikoppa.in",
+					"custom_domain": true
+				}
+			],
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "jnanavahini-db-staging",
+					"database_id": "5558d33f-d47d-469c-b03a-b34d36c1fe1e",
+					"migrations_dir": "migrations"
+				}
+			],
+			"r2_buckets": [
+				{
+					"binding": "MEDIA_BUCKET",
+					"bucket_name": "jnanavahini-media-staging"
+				}
+			]
+		},
+		"production": {
+			"name": "jnanavahini-v2",
+			"vars": {
+				"ENVIRONMENT": "production",
+				"SITE_URL": "https://jnanavahinikoppa.in",
+				"ENABLE_PAID_FEATURES": "false"
+			},
+			// Attach custom_domain route ONLY during Phase 8 cutover (human-executed via Git tag):
+			// "routes": [{ "pattern": "jnanavahinikoppa.in", "custom_domain": true }],
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "jnanavahini-db-v2",
+					"database_id": "f731a901-145d-41a9-8463-3b83f25f4c8e",
+					"migrations_dir": "migrations"
+				}
+			],
+			"r2_buckets": [
+				{
+					"binding": "MEDIA_BUCKET",
+					// Reuses existing production R2 bucket (read-only fallback for v1 uploads/ keys)
+					"bucket_name": "jnanavahini-media"
+				}
+			]
+		}
+	}
+}

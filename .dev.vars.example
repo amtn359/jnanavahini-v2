@@ -1,0 +1,8 @@
+# Copy to .dev.vars for local development (never commit .dev.vars)
+SESSION_PEPPER=replace-with-32-byte-random-hex
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
+MAIL_API_KEY=replace-with-resend-or-brevo-key
+ANALYTICS_SALT_SEED=replace-with-32-byte-random-hex
+AI_GATEWAY_ID=jnanavahini-ai-gw
+TOTP_ENC_KEY=replace-with-32-byte-base64-aes-gcm-key
