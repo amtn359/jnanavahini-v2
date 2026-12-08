@@ -244,6 +244,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         </script>
         <div id="jnanamitra-root" />
         <script src="/assets/js/jnanamitra.js" defer />
+        <script src="/assets/js/analytics-beacon.js" defer />
       </body>
     </html>
   );

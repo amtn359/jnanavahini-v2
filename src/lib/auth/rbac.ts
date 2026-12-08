@@ -2,6 +2,7 @@ import { SITE_CONFIG, type StaffRole } from '../../config/site';
 
 export type Permission =
   | 'users:manage'
+  | 'users:manage_editors'
   | 'settings:manage'
   | 'backups:manage'
   | 'content:draft'
@@ -18,6 +19,7 @@ export type Permission =
 const ROLE_PERMISSIONS: Record<StaffRole, ReadonlySet<Permission>> = {
   owner: new Set<Permission>([
     'users:manage',
+    'users:manage_editors',
     'settings:manage',
     'backups:manage',
     'content:draft',
@@ -32,6 +34,8 @@ const ROLE_PERMISSIONS: Record<StaffRole, ReadonlySet<Permission>> = {
     'crm:export',
   ]),
   admin: new Set<Permission>([
+    'users:manage_editors',
+    'settings:manage',
     'content:draft',
     'content:publish',
     'content:approve',
@@ -56,4 +60,20 @@ export function hasPermission(
     return true;
   }
   return ROLE_PERMISSIONS[role].has(permission);
+}
+
+/**
+ * Role management hierarchy:
+ * - owner can add/remove admin, editor, admissions
+ * - admin can add/remove editor, admissions
+ * - nobody else can manage users
+ */
+export function canManageTargetRole(actorRole: StaffRole, targetRole: StaffRole): boolean {
+  if (actorRole === 'owner') {
+    return targetRole === 'admin' || targetRole === 'editor' || targetRole === 'admissions';
+  }
+  if (actorRole === 'admin') {
+    return targetRole === 'editor' || targetRole === 'admissions';
+  }
+  return false;
 }

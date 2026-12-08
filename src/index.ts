@@ -9,8 +9,11 @@ import { seoRoutes } from './routes/seo';
 import { mediaRoutes } from './routes/media';
 import { publicRoutes } from './routes/public';
 import { adminRoutes } from './routes/admin';
+import { adminExtendedRoutes } from './routes/admin-extended';
+import { adminAiRoutes } from './routes/admin-ai';
 import { adminCrmRoutes } from './routes/admin-crm';
 import { adminOpsRoutes } from './routes/admin-privacy';
+import { analyticsRoutes } from './routes/analytics';
 import { formRoutes } from './routes/forms';
 import { chatRoutes } from './routes/chat';
 import { runScheduledPublishExpire } from './lib/content';
@@ -71,8 +74,11 @@ app.get('/', (c) => {
 
 app.get('/admin/', (c) => c.redirect(c.get('session') ? '/admin' : '/admin/login', 302));
 app.route('/admin', adminRoutes);
+app.route('/admin', adminExtendedRoutes);
+app.route('/admin', adminAiRoutes);
 app.route('/admin', adminCrmRoutes);
 app.route('/admin', adminOpsRoutes);
+app.route('/', analyticsRoutes);
 app.route('/', formRoutes);
 app.route('/', chatRoutes);
 app.route('/', seoRoutes);

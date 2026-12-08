@@ -1,0 +1,1340 @@
+import { Hono } from 'hono';
+import type { Env } from '../env';
+import type { AuthVariables } from '../middleware/session';
+import { requirePermission } from '../middleware/require-role';
+import { canManageTargetRole } from '../lib/auth/rbac';
+import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from '../lib/auth/password';
+import { verifyCsrfToken } from '../middleware/csrf';
+import { bumpContentVersion } from '../lib/content';
+import { AdminLayout } from '../views/AdminLayout';
+import { getIstDateString } from './analytics';
+import type { StaffRole } from '../config/site';
+
+
+async function syncKbSearchIndex(db: D1Database): Promise<void> {
+  try {
+    await db.prepare("DELETE FROM search_index WHERE entity_type = 'kb'").run();
+    const rows = (
+      await db.prepare('SELECT id, slug, lang, title, body FROM kb_articles WHERE is_active = 1').all<{
+        id: string;
+        slug: string;
+        lang: string;
+        title: string;
+        body: string;
+      }>()
+    ).results ?? [];
+    if (rows.length > 0) {
+      await db.batch(
+        rows.map((r) =>
+          db
+            .prepare(
+              'INSERT INTO search_index (entity_type, entity_id, lang, slug, url, title, body) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            )
+            .bind('kb', r.id, r.lang || 'en', r.slug, `/${r.lang || 'en'}/about`, r.title, r.body),
+        ),
+      );
+    }
+  } catch {
+    // Non-fatal FTS5 sync error
+  }
+}
+
+export const adminExtendedRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
+
+function getPastIstDays(days: number): string[] {
+  const out: string[] = [];
+  const now = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now.getTime() - i * 86400 * 1000);
+    out.push(getIstDateString(d));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Usage Analytics (Website Traffic + AI & JnanaMitra Neurons)
+// ---------------------------------------------------------------------------
+adminExtendedRoutes.get('/analytics', requirePermission('content:draft'), async (c) => {
+  const session = c.get('session')!;
+  const daysParam = Number(c.req.query('days') ?? '14');
+  const days = [7, 14, 30].includes(daysParam) ? daysParam : 14;
+  const dayList = getPastIstDays(days);
+  const startDay = dayList[0]!;
+  const todayIst = dayList[dayList.length - 1]!;
+
+  const db = c.env.DB;
+  let dailyRows: Array<{ day: string; metric_type: string; metric_key: string; count: number }> = [];
+  let visitorRows: Array<{ day: string; c: number }> = [];
+
+  try {
+    const [dRes, vRes] = await Promise.all([
+      db.prepare('SELECT day, metric_type, metric_key, count FROM analytics_daily WHERE day >= ?').bind(startDay).all<{
+        day: string;
+        metric_type: string;
+        metric_key: string;
+        count: number;
+      }>(),
+      db.prepare('SELECT day, COUNT(*) AS c FROM analytics_visitors WHERE day >= ? GROUP BY day').bind(startDay).all<{
+        day: string;
+        c: number;
+      }>(),
+    ]);
+    dailyRows = dRes.results ?? [];
+    visitorRows = vRes.results ?? [];
+  } catch {
+    // Migration 0003 not yet applied — render clean zero state
+  }
+
+  const [leadsCountRow, aiPeriodRes, aiRecentRes] = await Promise.all([
+    db.prepare('SELECT COUNT(*) AS c FROM leads WHERE substr(created_at, 1, 10) >= ?').bind(startDay).first<{ c: number }>(),
+    db
+      .prepare('SELECT day_ist, model_id, neurons_est, was_shortcut, lang FROM ai_usage WHERE day_ist >= ?')
+      .bind(startDay)
+      .all<{ day_ist: string; model_id: string; neurons_est: number; was_shortcut: number; lang: string }>(),
+    db
+      .prepare(
+        `SELECT day_ist, lang, redacted_query, was_shortcut, model_id
+         FROM ai_usage
+         WHERE redacted_query IS NOT NULL AND redacted_query != '' AND model_id NOT LIKE 'copilot:%'
+         ORDER BY created_at DESC LIMIT 8`,
+      )
+      .all<{ day_ist: string; lang: string; redacted_query: string; was_shortcut: number; model_id: string }>(),
+  ]);
+
+  let totalViews = 0;
+  let todayViews = 0;
+  const viewsByDay: Record<string, number> = {};
+  const visitorsByDay: Record<string, number> = {};
+  const pageTotals: Record<string, number> = {};
+  const wingTotals: Record<string, number> = {};
+  const langSplit = { en: 0, kn: 0 };
+  const deviceSplit = { mobile: 0, desktop: 0 };
+
+  for (const r of dailyRows) {
+    const cnt = Number(r.count || 0);
+    if (r.metric_type === 'total' && r.metric_key === 'views') {
+      totalViews += cnt;
+      viewsByDay[r.day] = (viewsByDay[r.day] ?? 0) + cnt;
+      if (r.day === todayIst) todayViews += cnt;
+    } else if (r.metric_type === 'page') {
+      pageTotals[r.metric_key] = (pageTotals[r.metric_key] ?? 0) + cnt;
+    } else if (r.metric_type === 'wing') {
+      wingTotals[r.metric_key] = (wingTotals[r.metric_key] ?? 0) + cnt;
+    } else if (r.metric_type === 'lang' && (r.metric_key === 'en' || r.metric_key === 'kn')) {
+      langSplit[r.metric_key] += cnt;
+    } else if (r.metric_type === 'device' && (r.metric_key === 'mobile' || r.metric_key === 'desktop')) {
+      deviceSplit[r.metric_key] += cnt;
+    }
+  }
+
+  let totalVisitors = 0;
+  let todayVisitors = 0;
+  for (const v of visitorRows) {
+    const cnt = Number(v.c || 0);
+    visitorsByDay[v.day] = cnt;
+    totalVisitors += cnt;
+    if (v.day === todayIst) todayVisitors = cnt;
+  }
+
+  const admissionsViews = pageTotals['admissions'] ?? 0;
+  const leadsCount = Number(leadsCountRow?.c ?? 0);
+  const convPct = admissionsViews > 0 ? Math.round((leadsCount / admissionsViews) * 100) : 0;
+
+  const langTotal = langSplit.en + langSplit.kn;
+  const enPct = langTotal > 0 ? Math.round((langSplit.en / langTotal) * 100) : 50;
+  const knPct = langTotal > 0 ? 100 - enPct : 50;
+
+  const devTotal = deviceSplit.mobile + deviceSplit.desktop;
+  const mobPct = devTotal > 0 ? Math.round((deviceSplit.mobile / devTotal) * 100) : 65;
+  const deskPct = devTotal > 0 ? 100 - mobPct : 35;
+
+  const maxDaily = Math.max(1, ...dayList.map((d) => Math.max(viewsByDay[d] ?? 0, visitorsByDay[d] ?? 0)));
+  const topPages = Object.entries(pageTotals).sort((a, b) => b[1] - a[1]).slice(0, 7);
+  const maxPageVal = Math.max(1, topPages[0]?.[1] ?? 1);
+  const topWings = Object.entries(wingTotals).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const maxWingVal = Math.max(1, topWings[0]?.[1] ?? 1);
+
+  // AI metrics
+  const aiRows = aiPeriodRes.results ?? [];
+  let aiTodayCalls = 0;
+  let aiTodayNeurons = 0;
+  let aiChatCalls = 0;
+  let aiTrCalls = 0;
+  let aiCopilotCalls = 0;
+  let aiShortcuts = 0;
+  let aiEn = 0;
+  let aiKn = 0;
+  for (const r of aiRows) {
+    if (r.day_ist === todayIst) {
+      aiTodayCalls += 1;
+      aiTodayNeurons += Number(r.neurons_est || 0);
+    }
+    if (r.model_id.startsWith('copilot:translate')) aiTrCalls += 1;
+    else if (r.model_id.startsWith('copilot:')) aiCopilotCalls += 1;
+    else {
+      aiChatCalls += 1;
+      if (r.lang === 'kn') aiKn += 1;
+      else aiEn += 1;
+    }
+    if (r.was_shortcut === 1) aiShortcuts += 1;
+  }
+  const neuronPct = Math.min(100, Number(((aiTodayNeurons / 10000) * 100).toFixed(1)));
+  const shortcutPct = aiRows.length > 0 ? Math.round((aiShortcuts / aiRows.length) * 100) : 0;
+
+  return c.html(
+    <AdminLayout title="Usage Analytics" session={session} activeNav="analytics">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div>
+          <h1 class="font-heading text-2xl font-bold text-forest-900">Website Usage &amp; Visitor Analytics</h1>
+          <p class="text-xs text-slate-500 mt-0.5">100% cookie-free, privacy-friendly stats logged directly in Cloudflare D1 (IST dates).</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <a href="/admin/analytics?days=7" class={days === 7 ? 'px-3 py-1.5 rounded-xl bg-forest-900 text-white text-xs font-semibold' : 'px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700'}>
+            7 Days
+          </a>
+          <a href="/admin/analytics?days=14" class={days === 14 ? 'px-3 py-1.5 rounded-xl bg-forest-900 text-white text-xs font-semibold' : 'px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700'}>
+            14 Days
+          </a>
+          <a href="/admin/analytics?days=30" class={days === 30 ? 'px-3 py-1.5 rounded-xl bg-forest-900 text-white text-xs font-semibold' : 'px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700'}>
+            30 Days
+          </a>
+        </div>
+      </div>
+
+      {/* 4 KPI Cards */}
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
+        <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+          <div class="text-xs font-medium text-emerald-800">Total Page Views</div>
+          <div class="text-3xl font-extrabold text-forest-900 mt-1">{totalViews}</div>
+          <div class="text-[11px] text-emerald-700 mt-1">Today: {todayViews}</div>
+        </div>
+        <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+          <div class="text-xs font-medium text-emerald-800">Unique Daily Visitors</div>
+          <div class="text-3xl font-extrabold text-forest-900 mt-1">{totalVisitors}</div>
+          <div class="text-[11px] text-emerald-700 mt-1">Today: {todayVisitors}</div>
+        </div>
+        <div class="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/70">
+          <div class="text-xs font-semibold text-amber-800">Admissions Funnel</div>
+          <div class="text-2xl font-extrabold text-slate-900 mt-1">{admissionsViews} → {leadsCount}</div>
+          <div class="text-[11px] text-slate-600 mt-1">Conversion: {convPct}%</div>
+        </div>
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+          <div class="text-xs font-medium text-slate-600">Language &amp; Device</div>
+          <div class="text-sm font-bold text-slate-900 mt-2">EN {enPct}% · ಕನ್ನಡ {knPct}%</div>
+          <div class="text-[11px] text-slate-500 mt-1">Mobile {mobPct}% · Desktop {deskPct}%</div>
+        </div>
+      </div>
+
+      {/* Daily Traffic Trend Grouped Bar Chart */}
+      <div class="p-5 rounded-2xl border border-slate-200 bg-white mb-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 class="text-xs font-bold text-slate-800">Daily Traffic Trend (Views vs. Unique Visitors)</h2>
+          <div class="flex items-center gap-4 text-[11px] text-slate-600">
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-forest-800 inline-block" /> Page Views</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-saffron-500 inline-block" /> Unique Visitors</span>
+          </div>
+        </div>
+        <div class="h-44 flex items-end gap-1.5 pt-4 border-b border-slate-100 overflow-x-auto">
+          {dayList.map((d) => {
+            const v = viewsByDay[d] ?? 0;
+            const u = visitorsByDay[d] ?? 0;
+            const vH = v > 0 ? Math.max(8, Math.round((v / maxDaily) * 100)) : 2;
+            const uH = u > 0 ? Math.max(6, Math.round((u / maxDaily) * 100)) : 2;
+            return (
+              <div class="flex-1 min-w-[26px] flex flex-col items-center gap-1" title={`${d}: ${v} views, ${u} visitors`}>
+                <div class="w-full h-32 flex items-end justify-center gap-0.5">
+                  <div class="w-2.5 rounded-t bg-forest-800" style={`height:${vH}%`} />
+                  <div class="w-2.5 rounded-t bg-saffron-500" style={`height:${uH}%`} />
+                </div>
+                <span class="text-[9px] text-slate-400">{d.slice(5)}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Most Visited Pages & Wings */}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+        <div class="p-5 rounded-2xl border border-slate-200 bg-white">
+          <h3 class="text-[11px] font-bold tracking-wider uppercase text-slate-500 mb-3">MOST VISITED PAGES</h3>
+          {topPages.length === 0 ? (
+            <p class="text-xs text-slate-400">Page views will appear here once visitors browse staging.</p>
+          ) : (
+            <div class="space-y-2.5">
+              {topPages.map(([page, cnt]) => (
+                <div>
+                  <div class="flex justify-between text-xs mb-1">
+                    <span class="font-medium text-slate-800 capitalize">{page}</span>
+                    <span class="font-bold text-slate-700">{cnt}</span>
+                  </div>
+                  <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div class="h-full bg-forest-800 rounded-full" style={`width:${Math.max(4, Math.round((cnt / maxPageVal) * 100))}%`} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div class="p-5 rounded-2xl border border-slate-200 bg-white">
+          <h3 class="text-[11px] font-bold tracking-wider uppercase text-slate-500 mb-3">MOST VIEWED INSTITUTIONAL WINGS</h3>
+          {topWings.length === 0 ? (
+            <p class="text-xs text-slate-400">Wing visits will appear as parents explore Institutions.</p>
+          ) : (
+            <div class="space-y-2.5">
+              {topWings.map(([wing, cnt]) => (
+                <div>
+                  <div class="flex justify-between text-xs mb-1">
+                    <span class="font-medium text-slate-800 capitalize">{wing}</span>
+                    <span class="font-bold text-slate-700">{cnt}</span>
+                  </div>
+                  <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div class="h-full bg-forest-800 rounded-full" style={`width:${Math.max(4, Math.round((cnt / maxWingVal) * 100))}%`} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* AI & JnanaMitra Usage Analytics (v1 Signature) */}
+      <div class="pt-6 border-t border-slate-200">
+        <div class="flex items-center gap-2.5 mb-4">
+          <span class="w-7 h-7 rounded-lg bg-forest-900 text-saffron-400 flex items-center justify-center text-sm font-bold">✦</span>
+          <div>
+            <h2 class="font-heading text-xl font-bold text-forest-900">AI &amp; JnanaMitra Usage Analytics</h2>
+            <p class="text-xs text-slate-500">Tracks JnanaMitra chats, Admin translations, Copilot usage &amp; free-tier Neuron budget (10,000/day).</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
+          <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+            <div class="text-xs font-medium text-emerald-800">AI Calls (Period)</div>
+            <div class="text-3xl font-extrabold text-forest-900 mt-1">{aiRows.length}</div>
+            <div class="text-[11px] text-slate-600 mt-1">
+              Today: {aiTodayCalls} · {aiChatCalls} chat / {aiTrCalls} tr / {aiCopilotCalls} copilot
+            </div>
+          </div>
+          <div class="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/70">
+            <div class="text-xs font-semibold text-amber-800">Free-Tier Neurons Today</div>
+            <div class="text-2xl font-extrabold text-slate-900 mt-1">
+              {neuronPct}% <span class="text-sm font-semibold text-slate-600">({aiTodayNeurons.toLocaleString('en-IN')}/10k)</span>
+            </div>
+            <div class="w-full h-1.5 bg-white rounded-full overflow-hidden mt-2">
+              <div class="h-full bg-saffron-500 rounded-full" style={`width:${Math.max(2, neuronPct)}%`} />
+            </div>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+            <div class="text-xs font-medium text-slate-600">JnanaMitra Languages</div>
+            <div class="text-base font-bold text-slate-900 mt-2">EN {aiEn} · ಕನ್ನಡ {aiKn}</div>
+            <div class="text-[11px] text-slate-500 mt-1">Parent chat preference</div>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+            <div class="text-xs font-medium text-slate-600">0-Neuron Fast-Path</div>
+            <div class="text-2xl font-extrabold text-forest-900 mt-1">{shortcutPct}%</div>
+            <div class="text-[11px] text-slate-500 mt-1">Instant verified router replies</div>
+          </div>
+        </div>
+
+        {/* Recent Parent Questions -> 1-click Add to KB */}
+        <div class="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <span class="text-[11px] font-bold tracking-wider uppercase text-slate-500">RECENT PARENT QUESTIONS TO JNANAMITRA</span>
+            <span class="text-[11px] text-slate-400">Spot missing info &amp; add to Knowledge Base in 1 click</span>
+          </div>
+          <div class="divide-y divide-slate-100">
+            {(aiRecentRes.results ?? []).length === 0 ? (
+              <div class="p-5 text-xs text-slate-400 text-center">No parent chat questions logged yet.</div>
+            ) : (
+              (aiRecentRes.results ?? []).map((q) => (
+                <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="text-xs font-semibold text-slate-900">"{q.redacted_query}"</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">
+                      {q.day_ist} · {q.lang === 'kn' ? 'ಕನ್ನಡ' : 'EN'} · {q.was_shortcut ? 'Instant Router' : 'LLM Answered'}
+                    </div>
+                  </div>
+                  <a
+                    href={`/admin/knowledge?title=${encodeURIComponent(q.redacted_query)}`}
+                    class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-forest-900 border border-emerald-200 text-xs font-semibold shrink-0"
+                  >
+                    Add to KB →
+                  </a>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </AdminLayout>,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 2. School Stats & Info + Livestream Link + Share Links
+// ---------------------------------------------------------------------------
+const SETTING_KEYS = [
+  'stat_students',
+  'stat_teaching_staff',
+  'stat_support_staff',
+  'pu_email',
+  'pu_inquiry_contacts',
+  'pu_merit_concession_note',
+  'school_email',
+  'school_phone',
+  'trust_email',
+  'livestream_url',
+  'livestream_title',
+  'livestream_active',
+  'instagram_url',
+  'whatsapp_channel_url',
+  'youtube_channel_url',
+] as const;
+
+adminExtendedRoutes.get('/settings', requirePermission('settings:manage'), async (c) => {
+  const session = c.get('session')!;
+  const msg = c.req.query('msg');
+  const rows = (
+    await c.env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>()
+  ).results ?? [];
+  const s = new Map(rows.map((r) => [r.key, r.value]));
+  const siteBase = c.env?.SITE_URL ?? 'https://jnanavahinikoppa.in';
+
+  return c.html(
+    <AdminLayout title="School Stats & Info" session={session} activeNav="settings">
+      {msg && (
+        <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>
+      )}
+      <h1 class="font-heading text-2xl font-bold text-forest-900 mb-1">School Stats, Contacts &amp; Livestream</h1>
+      <p class="text-xs text-slate-500 mb-6">Live settings shared across public pages, JnanaMitra AI, and official circulars.</p>
+
+      <form method="post" action="/admin/settings" class="space-y-6">
+        <input type="hidden" name="csrf_token" value={session.csrfToken} />
+
+        {/* Live Streaming Banner Card */}
+        <div class="p-5 rounded-2xl bg-red-50/50 border border-red-200/80 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-red-900">🔴 Event Livestream &amp; YouTube Link</h2>
+              <p class="text-[11px] text-red-700/80">Paste your YouTube Live / Dec 4–5 event stream URL to feature it on the Home page.</p>
+            </div>
+            <label class="inline-flex items-center gap-2 text-xs font-semibold text-red-900 cursor-pointer">
+              <input type="checkbox" name="livestream_active" value="1" checked={s.get('livestream_active') === '1'} />
+              Show "WATCH LIVE" Banner on Home
+            </label>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">YouTube Livestream / Event Video URL</label>
+              <input
+                name="livestream_url"
+                type="url"
+                value={s.get('livestream_url') ?? ''}
+                placeholder="https://youtube.com/live/... or https://youtu.be/..."
+                class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Broadcast Title</label>
+              <input
+                name="livestream_title"
+                value={s.get('livestream_title') ?? 'Rajatha Jnana Sambhrama — Silver Jubilee Celebrations (Live & Highlights)'}
+                class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Institutional Metrics */}
+        <div class="p-5 rounded-2xl border border-slate-200 bg-white space-y-4">
+          <h2 class="text-sm font-bold text-forest-900">Campus Metrics &amp; PU College Contacts</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Students Count</label>
+              <input name="stat_students" value={s.get('stat_students') ?? '742+'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Teaching Faculty</label>
+              <input name="stat_teaching_staff" value={s.get('stat_teaching_staff') ?? '42'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Support Staff</label>
+              <input name="stat_support_staff" value={s.get('stat_support_staff') ?? '14'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">PU College Email</label>
+              <input name="pu_email" value={s.get('pu_email') ?? 'jnanavahinipu@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">PU Inquiry Contacts</label>
+              <input
+                name="pu_inquiry_contacts"
+                value={s.get('pu_inquiry_contacts') ?? 'Pradeep K R: 8762564754 | Swathi S: 9481425791 | Manasa A: 9632018569'}
+                class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">PU Merit Fee Concession Note</label>
+            <input
+              name="pu_merit_concession_note"
+              value={s.get('pu_merit_concession_note') ?? 'Fee concession for students scoring above 95% in 10th Board (SSLC) exams'}
+              class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">School Office Email</label>
+              <input name="school_email" value={s.get('school_email') ?? 'jnanavahinihighschool@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">School Office Phone (Optional)</label>
+              <input name="school_phone" value={s.get('school_phone') ?? ''} placeholder="e.g. 08265-221XXX" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Trust / Navachetana Email</label>
+              <input name="trust_email" value={s.get('trust_email') ?? 'sevavahinitrust@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Instagram Profile URL</label>
+              <input name="instagram_url" value={s.get('instagram_url') ?? ''} placeholder="https://instagram.com/..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Channel URL</label>
+              <input name="whatsapp_channel_url" value={s.get('whatsapp_channel_url') ?? ''} placeholder="https://whatsapp.com/channel/..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">YouTube Channel URL</label>
+              <input name="youtube_channel_url" value={s.get('youtube_channel_url') ?? ''} placeholder="https://youtube.com/@..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+          </div>
+
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+            Save &amp; Publish Site Stats
+          </button>
+        </div>
+      </form>
+
+      {/* Rich-Preview Share Links (v1 Signature) */}
+      <div class="mt-6 p-5 rounded-2xl bg-emerald-50/60 border border-emerald-200/80">
+        <h2 class="text-sm font-bold text-forest-900 mb-1">Rich-Preview Share Links for WhatsApp &amp; Instagram Bio</h2>
+        <p class="text-xs text-slate-600 mb-3">Short URLs that redirect cleanly with tailored campus preview cards.</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {['/puc', '/admissions', '/navachetana', '/donate', '/events'].map((path) => {
+            const fullUrl = `${siteBase}${path}`;
+            return (
+              <div class="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2">
+                <span class="text-xs font-mono text-slate-700 truncate">{fullUrl}</span>
+                <button
+                  type="button"
+                  data-copy-text={fullUrl}
+                  class="px-3 py-1 rounded-lg bg-forest-900 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                >
+                  Copy
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </AdminLayout>,
+  );
+});
+
+adminExtendedRoutes.post('/settings', requirePermission('settings:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return c.text('Invalid CSRF token', 403);
+  }
+  const nowIso = new Date().toISOString();
+  const stmts = SETTING_KEYS.map((key) => {
+    const val = key === 'livestream_active' ? (form[key] ? '1' : '0') : String(form[key] ?? '').trim();
+    return c.env.DB.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)').bind(key, val, nowIso);
+  });
+  stmts.push(
+    c.env.DB.prepare(
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'UPDATE_SETTINGS', 'settings', 'site', '{}'),
+  );
+  await c.env.DB.batch(stmts);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/settings?msg=Site+stats+and+livestream+settings+saved', 302);
+});
+
+// ---------------------------------------------------------------------------
+// 3. Academics & Courses
+// ---------------------------------------------------------------------------
+adminExtendedRoutes.get('/academics', requirePermission('wings:manage'), async (c) => {
+  const session = c.get('session')!;
+  const msg = c.req.query('msg');
+  const depts = (
+    await c.env.DB.prepare(
+      `SELECT d.id, d.slug, en.name AS en_name, en.short_desc AS en_desc, en.body_html AS en_body, en.highlights_json AS en_hl,
+              kn.name AS kn_name, kn.short_desc AS kn_desc, kn.body_html AS kn_body, kn.highlights_json AS kn_hl
+       FROM departments d
+       LEFT JOIN departments_i18n en ON en.department_id = d.id AND en.lang = 'en'
+       LEFT JOIN departments_i18n kn ON kn.department_id = d.id AND kn.lang = 'kn'
+       ORDER BY d.sort_order ASC`,
+    ).all<Record<string, string>>()
+  ).results ?? [];
+
+  const selectedSlug = c.req.query('wing') || depts[0]?.slug || 'puc';
+  const active = depts.find((d) => d.slug === selectedSlug) ?? depts[0];
+
+  const parseHl = (raw?: string): string => {
+    try {
+      const arr = JSON.parse(raw || '[]');
+      return Array.isArray(arr) ? arr.join(' • ') : '';
+    } catch {
+      return '';
+    }
+  };
+
+  return c.html(
+    <AdminLayout title="Academics & Courses" session={session} activeNav="academics">
+      {msg && (
+        <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>
+      )}
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 class="font-heading text-2xl font-bold text-forest-900">Academics, Languages &amp; Courses</h1>
+          <p class="text-xs text-slate-500 mt-0.5">Select an institutional wing to update its bilingual academic profile.</p>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          {depts.map((d) => (
+            <a
+              href={`/admin/academics?wing=${d.slug}`}
+              class={
+                d.slug === active?.slug
+                  ? 'px-3 py-1.5 rounded-xl bg-forest-900 text-white text-xs font-semibold'
+                  : 'px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium'
+              }
+            >
+              {d.en_name?.split('(')[0]?.trim() || d.slug}
+            </a>
+          ))}
+        </div>
+      </div>
+
+      {active && (
+        <form method="post" action="/admin/academics" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-4">
+          <input type="hidden" name="csrf_token" value={session.csrfToken} />
+          <input type="hidden" name="department_id" value={active.id} />
+          <input type="hidden" name="slug" value={active.slug} />
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Wing Title (English)</label>
+              <input id="acad-en-name" name="en_name" value={active.en_name ?? ''} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Wing Title (Kannada)</label>
+              <input id="acad-kn-name" name="kn_name" value={active.kn_name ?? ''} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Short Overview (English)</label>
+              <textarea id="acad-en-desc" name="en_desc" rows={3} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm">{active.en_desc ?? ''}</textarea>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Short Overview (Kannada)</label>
+              <textarea id="acad-kn-desc" name="kn_desc" rows={3} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm">{active.kn_desc ?? ''}</textarea>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Streams / Highlights (English — separate with •)</label>
+              <textarea id="acad-en-hl" name="en_hl" rows={3} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm">{parseHl(active.en_hl)}</textarea>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Streams / Highlights (Kannada — separate with •)</label>
+              <textarea id="acad-kn-hl" name="kn_hl" rows={3} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm">{parseHl(active.kn_hl)}</textarea>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 pt-2">
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+              Save Wing Academic Profile
+            </button>
+            <button
+              type="button"
+              data-ai-translate="academics"
+              class="px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold cursor-pointer"
+            >
+              ✨ Auto-Translate All EN → ಕನ್ನಡ (AI)
+            </button>
+          </div>
+        </form>
+      )}
+    </AdminLayout>,
+  );
+});
+
+adminExtendedRoutes.post('/academics', requirePermission('wings:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return c.text('Invalid CSRF token', 403);
+  }
+  const deptId = String(form.department_id ?? '');
+  const slug = String(form.slug ?? 'puc');
+  const splitHl = (s: string) =>
+    JSON.stringify(
+      s
+        .split(/[•\n]/)
+        .map((x) => x.trim())
+        .filter(Boolean),
+    );
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      'UPDATE departments_i18n SET name = ?, short_desc = ?, highlights_json = ?, tr_status = ? WHERE department_id = ? AND lang = ?',
+    ).bind(String(form.en_name ?? ''), String(form.en_desc ?? ''), splitHl(String(form.en_hl ?? '')), 'original', deptId, 'en'),
+    c.env.DB.prepare(
+      'UPDATE departments_i18n SET name = ?, short_desc = ?, highlights_json = ?, tr_status = ? WHERE department_id = ? AND lang = ?',
+    ).bind(String(form.kn_name ?? ''), String(form.kn_desc ?? ''), splitHl(String(form.kn_hl ?? '')), 'reviewed', deptId, 'kn'),
+    c.env.DB.prepare(
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'UPDATE_ACADEMICS', 'department', deptId, JSON.stringify({ slug })),
+  ]);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect(`/admin/academics?wing=${encodeURIComponent(slug)}&msg=Academic+profile+saved`, 302);
+});
+
+// ---------------------------------------------------------------------------
+// 4. JnanaMitra AI Knowledge Base
+// ---------------------------------------------------------------------------
+adminExtendedRoutes.get('/knowledge', requirePermission('ai_kb:manage'), async (c) => {
+  const session = c.get('session')!;
+  const msg = c.req.query('msg');
+  const prefillTitle = c.req.query('title') ?? '';
+  const editId = c.req.query('edit') ?? '';
+
+  const rows = (
+    await c.env.DB.prepare(
+      'SELECT id, slug, lang, title, body, tags, updated_at FROM kb_articles WHERE is_active = 1 ORDER BY updated_at DESC',
+    ).all<Record<string, string>>()
+  ).results ?? [];
+
+  const editing = editId ? rows.find((r) => r.id === editId) : null;
+
+  return c.html(
+    <AdminLayout title="AI Knowledge Base" session={session} activeNav="knowledge">
+      {msg && (
+        <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>
+      )}
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 class="font-heading text-2xl font-bold text-forest-900">JnanaMitra AI Knowledge Base</h1>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Add verified facts in plain text. JnanaMitra reads live from Cloudflare D1 FTS5 — no retraining needed.
+          </p>
+        </div>
+        <form method="post" action="/admin/knowledge/sync" class="m-0">
+          <input type="hidden" name="csrf_token" value={session.csrfToken} />
+          <button type="submit" class="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-forest-900 border border-emerald-200 text-xs font-semibold cursor-pointer">
+            ↻ Rebuild Search &amp; AI Index
+          </button>
+        </form>
+      </div>
+
+      <form method="post" action="/admin/knowledge" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
+        <input type="hidden" name="csrf_token" value={session.csrfToken} />
+        <input type="hidden" name="id" value={editing?.id ?? ''} />
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Category / Tag</label>
+            <input name="tags" value={editing?.tags ?? 'general'} placeholder="admissions, bus, hostel, results" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Topic / Question Title</label>
+            <input
+              name="title"
+              required
+              value={editing?.title ?? prefillTitle}
+              placeholder="e.g., School Bus Routes & Timings"
+              class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Verified Facts / Answer Content</label>
+          <textarea
+            name="body"
+            rows={4}
+            required
+            placeholder="Enter clear, accurate institutional facts that JnanaMitra should share with parents and students..."
+            class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+          >{editing?.body ?? ''}</textarea>
+        </div>
+        <div class="flex items-center gap-3">
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+            {editing ? 'Update Knowledge Article' : 'Save to JnanaMitra Brain'}
+          </button>
+          {editing && (
+            <a href="/admin/knowledge" class="text-xs text-slate-500 hover:underline">Cancel Edit</a>
+          )}
+        </div>
+      </form>
+
+      <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500 mb-3">ACTIVE KNOWLEDGE BASE ARTICLES ({rows.length})</h2>
+      <div class="space-y-3">
+        {rows.map((kb) => (
+          <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <span class="inline-block px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 text-[10px] font-bold uppercase mb-1">
+                {kb.tags || 'GENERAL'}
+              </span>
+              <h3 class="font-bold text-sm text-slate-900">{kb.title}</h3>
+              <p class="text-xs text-slate-600 mt-1 leading-relaxed">{kb.body}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <a href={`/admin/knowledge?edit=${kb.id}`} class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">
+                Edit
+              </a>
+              <form method="post" action={`/admin/knowledge/${kb.id}/delete`} class="m-0">
+                <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                <button type="submit" data-confirm="Remove this KB article?" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer">
+                  Delete
+                </button>
+              </form>
+            </div>
+          </div>
+        ))}
+      </div>
+    </AdminLayout>,
+  );
+});
+
+adminExtendedRoutes.post('/knowledge', requirePermission('ai_kb:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const title = String(form.title ?? '').trim();
+  const body = String(form.body ?? '').trim();
+  const tags = String(form.tags ?? 'general').trim().toLowerCase();
+  const existingId = String(form.id ?? '').trim();
+  const nowIso = new Date().toISOString();
+
+  if (existingId) {
+    await c.env.DB.prepare('UPDATE kb_articles SET title = ?, body = ?, tags = ?, updated_at = ? WHERE id = ?')
+      .bind(title, body, tags, nowIso, existingId)
+      .run();
+  } else {
+    const id = `kb_${crypto.randomUUID().slice(0, 12)}`;
+    const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${id.slice(-4)}`;
+    await c.env.DB.prepare('INSERT INTO kb_articles (id, slug, lang, title, body, tags, is_active, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
+      .bind(id, slug, 'en', title, body, tags, nowIso)
+      .run();
+  }
+  await syncKbSearchIndex(c.env.DB);
+  return c.redirect('/admin/knowledge?msg=Knowledge+Base+saved+and+indexed', 302);
+});
+
+adminExtendedRoutes.post('/knowledge/:id/delete', requirePermission('ai_kb:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  await c.env.DB.prepare('DELETE FROM kb_articles WHERE id = ?').bind(c.req.param('id')).run();
+  await syncKbSearchIndex(c.env.DB);
+  return c.redirect('/admin/knowledge?msg=Article+removed', 302);
+});
+
+adminExtendedRoutes.post('/knowledge/sync', requirePermission('ai_kb:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  await syncKbSearchIndex(c.env.DB);
+  return c.redirect('/admin/knowledge?msg=Search+and+JnanaMitra+FTS5+index+rebuilt', 302);
+});
+
+// ---------------------------------------------------------------------------
+// 5. Faculty & Staff CRUD
+// ---------------------------------------------------------------------------
+adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (c) => {
+  const session = c.get('session')!;
+  const msg = c.req.query('msg');
+  const people = (
+    await c.env.DB.prepare(
+      `SELECT p.id, p.category, p.sort_order, en.full_name AS en_name, en.designation AS en_desig,
+              en.qualification AS qual, en.bio AS bio, kn.full_name AS kn_name
+       FROM people p
+       LEFT JOIN people_i18n en ON en.person_id = p.id AND en.lang = 'en'
+       LEFT JOIN people_i18n kn ON kn.person_id = p.id AND kn.lang = 'kn'
+       WHERE p.is_active = 1
+       ORDER BY p.sort_order ASC, en.full_name ASC`,
+    ).all<Record<string, string>>()
+  ).results ?? [];
+
+  return c.html(
+    <AdminLayout title="Faculty & Staff" session={session} activeNav="faculty">
+      {msg && <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>}
+      <h1 class="font-heading text-2xl font-bold text-forest-900 mb-5">Faculty &amp; Support Staff Directory</h1>
+
+      <form method="post" action="/admin/faculty" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
+        <input type="hidden" name="csrf_token" value={session.csrfToken} />
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <select name="category" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+            <option value="teaching">Teaching Faculty</option>
+            <option value="leadership">Leadership / Principal</option>
+            <option value="support">Support Staff</option>
+            <option value="trust">Seva Vahini Trust</option>
+          </select>
+          <input name="qualification" placeholder="Qualification (e.g., M.Sc., B.Ed.)" class="border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          <input name="sort_order" type="number" value="50" placeholder="Sort order" class="border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <input name="en_name" required placeholder="Full Name in English (e.g., Sri Raghavendra Rao)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input name="kn_name" placeholder="Full Name in Kannada (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input name="en_desig" required placeholder="Designation / Subject (e.g., Lecturer – Physics)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input name="kn_desig" placeholder="Designation in Kannada (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <input name="bio" placeholder="Short note or years of service (optional)" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+          Save &amp; Publish Profile
+        </button>
+      </form>
+
+      <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500 mb-3">PUBLISHED FACULTY &amp; STAFF ({people.length})</h2>
+      <div class="space-y-2.5">
+        {people.map((p) => {
+          const initials = (p.en_name || 'JN')
+            .split(/\s+/)
+            .filter((w) => !['sri', 'smt.', 'smt', 'dr.', 'dr'].includes(w.toLowerCase()))
+            .slice(0, 2)
+            .map((w) => w[0]?.toUpperCase() ?? '')
+            .join('') || 'JN';
+          return (
+            <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-forest-900 font-bold text-xs flex items-center justify-center shrink-0">
+                  {initials}
+                </div>
+                <div class="min-w-0">
+                  <div class="text-sm font-bold text-slate-900">
+                    {p.en_name} <span class="text-xs font-normal text-slate-400">#{p.sort_order}</span>
+                  </div>
+                  <div class="text-xs text-slate-500">
+                    <span class="capitalize font-medium text-forest-800">{p.category}</span> · {p.en_desig}
+                    {p.qual ? ` · ${p.qual}` : ''}
+                  </div>
+                </div>
+              </div>
+              <form method="post" action={`/admin/faculty/${p.id}/delete`} class="m-0">
+                <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                <button type="submit" data-confirm="Remove this staff profile?" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer">
+                  Remove
+                </button>
+              </form>
+            </div>
+          );
+        })}
+      </div>
+    </AdminLayout>,
+  );
+});
+
+adminExtendedRoutes.post('/faculty', requirePermission('faculty:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = `per_${crypto.randomUUID().slice(0, 12)}`;
+  const cat = ['teaching', 'support', 'trust', 'leadership'].includes(String(form.category)) ? String(form.category) : 'teaching';
+  const enName = String(form.en_name ?? '').trim();
+  const knName = String(form.kn_name ?? '').trim() || enName;
+  const enDesig = String(form.en_desig ?? '').trim();
+  const knDesig = String(form.kn_desig ?? '').trim() || enDesig;
+  const qual = String(form.qualification ?? '').trim();
+  const bio = String(form.bio ?? '').trim();
+  const sortOrder = Number(form.sort_order ?? 50) || 50;
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO people (id, category, sort_order, is_active) VALUES (?, ?, ?, 1)').bind(id, cat, sortOrder),
+    c.env.DB.prepare('INSERT INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, 'en', enName, enDesig, qual, bio, 'original'),
+    c.env.DB.prepare('INSERT INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, 'kn', knName, knDesig, qual, bio, 'reviewed'),
+  ]);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/faculty?msg=Profile+published', 302);
+});
+
+adminExtendedRoutes.post('/faculty/:id/delete', requirePermission('faculty:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  await c.env.DB.prepare('DELETE FROM people WHERE id = ?').bind(c.req.param('id')).run();
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/faculty?msg=Profile+removed', 302);
+});
+
+// ---------------------------------------------------------------------------
+// 6. Events & Calendar CRUD (IST Upcoming vs. Past aware)
+// ---------------------------------------------------------------------------
+adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c) => {
+  const session = c.get('session')!;
+  const msg = c.req.query('msg');
+  const todayIst = getIstDateString();
+  const rows = (
+    await c.env.DB.prepare(
+      `SELECT e.id, e.starts_at, e.location, e.is_silver_jubilee, en.title AS en_title, en.description AS en_desc, kn.title AS kn_title
+       FROM events e
+       LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+       LEFT JOIN events_i18n kn ON kn.event_id = e.id AND kn.lang = 'kn'
+       ORDER BY e.starts_at DESC`,
+    ).all<Record<string, string>>()
+  ).results ?? [];
+
+  return c.html(
+    <AdminLayout title="Events & Calendar" session={session} activeNav="events">
+      {msg && <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>}
+      <h1 class="font-heading text-2xl font-bold text-forest-900 mb-5">Academic Calendar &amp; Events</h1>
+
+      <form method="post" action="/admin/events" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
+        <input type="hidden" name="csrf_token" value={session.csrfToken} />
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Start Date *</label>
+            <input name="start_date" type="date" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Time (IST)</label>
+            <input name="start_time" type="time" value="10:00" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Venue</label>
+            <input name="location" value="Jnanavahini Campus, Koppa" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <input name="en_title" required placeholder="Event Title in English *" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input name="kn_title" placeholder="Event Title in Kannada (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input name="en_desc" placeholder="Short details in English (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input name="kn_desc" placeholder="Short details in Kannada (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input type="checkbox" name="is_silver_jubilee" value="1" />
+            Highlight as Silver Jubilee Event
+          </label>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+            Save &amp; Publish Event
+          </button>
+        </div>
+      </form>
+
+      <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500 mb-3">SCHEDULED EVENTS ({rows.length})</h2>
+      <div class="space-y-2.5">
+        {rows.map((ev) => {
+          const dateStr = (ev.starts_at || '').slice(0, 10);
+          const isPast = dateStr < todayIst;
+          return (
+            <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class={isPast ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500' : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800'}>
+                    {isPast ? 'PAST' : 'UPCOMING'}
+                  </span>
+                  <span class="text-sm font-bold text-slate-900">{dateStr} — {ev.en_title}</span>
+                </div>
+                <div class="text-xs text-slate-500 mt-0.5">{ev.location}</div>
+              </div>
+              <form method="post" action={`/admin/events/${ev.id}/delete`} class="m-0">
+                <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                <button type="submit" data-confirm="Remove this event?" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer">
+                  Remove
+                </button>
+              </form>
+            </div>
+          );
+        })}
+      </div>
+    </AdminLayout>,
+  );
+});
+
+adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const startDate = String(form.start_date ?? '').trim();
+  const startTime = String(form.start_time ?? '10:00').trim() || '10:00';
+  const startsAt = `${startDate}T${startTime}:00+05:30`;
+  const enTitle = String(form.en_title ?? '').trim();
+  const knTitle = String(form.kn_title ?? '').trim() || enTitle;
+  const enDesc = String(form.en_desc ?? '').trim();
+  const knDesc = String(form.kn_desc ?? '').trim() || enDesc;
+  const location = String(form.location ?? 'Jnanavahini Campus, Koppa').trim();
+  const isSj = form.is_silver_jubilee ? 1 : 0;
+  const id = `evt_${crypto.randomUUID().slice(0, 12)}`;
+  const slug = `${enTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${id.slice(-4)}`;
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO events (id, slug, starts_at, location, status, is_silver_jubilee) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(id, slug, startsAt, location, 'published', isSj),
+    c.env.DB.prepare('INSERT INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, 'en', enTitle, enDesc, 'original'),
+    c.env.DB.prepare('INSERT INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, 'kn', knTitle, knDesc, 'reviewed'),
+  ]);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/events?msg=Event+published', 302);
+});
+
+adminExtendedRoutes.post('/events/:id/delete', requirePermission('content:publish'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  await c.env.DB.prepare('DELETE FROM events WHERE id = ?').bind(c.req.param('id')).run();
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/events?msg=Event+removed', 302);
+});
+
+// ---------------------------------------------------------------------------
+// 7. Users & Security (Owner/Admin User Management + Password Change + Backup)
+// ---------------------------------------------------------------------------
+adminExtendedRoutes.get('/users', async (c) => {
+  const session = c.get('session');
+  if (!session) return c.redirect('/admin/login', 302);
+  const msg = c.req.query('msg');
+  const err = c.req.query('error');
+  const canManageUsers = session.user.role === 'owner' || session.user.role === 'admin';
+
+  const users = canManageUsers
+    ? (
+        await c.env.DB.prepare(
+          'SELECT id, email, full_name, role, is_active, created_at FROM users ORDER BY created_at ASC',
+        ).all<{ id: string; email: string; full_name: string; role: StaffRole; is_active: number; created_at: string }>()
+      ).results ?? []
+    : [];
+
+  return c.html(
+    <AdminLayout title="Users & Security" session={session} activeNav="users">
+      {msg && <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>}
+      {err && <div class="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">{err}</div>}
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-6">
+        {/* Change Staff Password */}
+        <form method="post" action="/admin/users/change-password" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3">
+          <input type="hidden" name="csrf_token" value={session.csrfToken} />
+          <h2 class="font-bold text-sm text-forest-900">Change Staff Password</h2>
+          <input name="current_password" type="password" required placeholder="Current Password" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input name="new_password" type="password" required minlength={MIN_PASSWORD_LENGTH} placeholder={`New Password (min ${MIN_PASSWORD_LENGTH} chars)`} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input name="confirm_password" type="password" required minlength={MIN_PASSWORD_LENGTH} placeholder="Confirm New Password" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button type="submit" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+              Update Password
+            </button>
+          </div>
+        </form>
+
+        {/* Role-Based Staff Accounts */}
+        <div class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5">
+          <h2 class="font-bold text-sm text-forest-900">Role-Based Staff Accounts</h2>
+          {!canManageUsers ? (
+            <p class="text-xs text-slate-500">Only Owners and Admins can add or remove staff accounts.</p>
+          ) : (
+            <>
+              <div class="space-y-2 max-h-56 overflow-y-auto">
+                {users.map((u) => {
+                  const isSelf = u.id === session.userId;
+                  const canRemove = !isSelf && canManageTargetRole(session.user.role, u.role);
+                  return (
+                    <div class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
+                      <div class="min-w-0">
+                        <span class="font-semibold text-slate-800 truncate">{u.email}</span>
+                        <span class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          {u.role}
+                        </span>
+                      </div>
+                      {isSelf ? (
+                        <span class="text-[11px] text-slate-400 font-medium">You</span>
+                      ) : canRemove ? (
+                        <form method="post" action={`/admin/users/${u.id}/delete`} class="m-0">
+                          <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                          <button type="submit" data-confirm={`Remove staff user ${u.email}?`} class="text-red-600 hover:underline font-semibold cursor-pointer">
+                            Remove
+                          </button>
+                        </form>
+                      ) : (
+                        <span class="text-[10px] text-slate-400">Protected</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <form method="post" action="/admin/users/create" class="pt-3 border-t border-slate-100 space-y-2.5">
+                <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input name="full_name" required placeholder="Staff Name" class="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+                  <select name="role" class="border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+                    <option value="editor">Editor (Notices, Events, Gallery)</option>
+                    <option value="admissions">Admissions Staff (CRM only)</option>
+                    {session.user.role === 'owner' && <option value="admin">Admin (Full CMS + Editors)</option>}
+                  </select>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input name="email" type="email" required placeholder="staff@jnanavahinikoppa.in" class="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+                  <input name="password" type="password" required minlength={MIN_PASSWORD_LENGTH} placeholder={`Password (min ${MIN_PASSWORD_LENGTH} chars)`} class="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+                </div>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+                  + Add Staff Account
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Full Database Backup & System Health */}
+      <div class="p-5 rounded-2xl border border-slate-200 bg-white mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 class="font-bold text-sm text-forest-900">Full Database Backup &amp; System Health</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Download a JSON snapshot of D1 tables or verify live bindings.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          {session.user.role === 'owner' && (
+            <a href="/admin/users/backup.json" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold">
+              ↓ Download Full D1 Backup
+            </a>
+          )}
+          <a href="/api/health" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold">
+            Check System Health ↗
+          </a>
+        </div>
+      </div>
+
+      {/* Active Cloudflare Edge Security Card */}
+      <div class="p-5 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 text-xs text-slate-700">
+        <div class="font-bold text-forest-900 mb-2">🛡️ Active Cloudflare Edge Security (v2)</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <div>• <strong>PBKDF2-SHA256</strong> salted + peppered password hashing (100k rounds)</div>
+          <div>• <strong>HttpOnly + SameSite=Lax</strong> session tokens &amp; CSRF verification</div>
+          <div>• <strong>Login Rate Limiting</strong> (15-min lockout after 5 failures)</div>
+          <div>• <strong>Hierarchical RBAC</strong> (Owner → Admin → Editor / Admissions)</div>
+          <div>• <strong>Strict CSP Nonces</strong> (zero inline scripts or event handlers)</div>
+          <div>• <strong>D1 Audit Trail</strong> recording every admin change</div>
+        </div>
+      </div>
+    </AdminLayout>,
+  );
+});
+
+adminExtendedRoutes.post('/users/create', requirePermission('users:manage_editors'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+
+  const email = String(form.email ?? '').trim().toLowerCase();
+  const fullName = String(form.full_name ?? '').trim();
+  const password = String(form.password ?? '');
+  const role = String(form.role ?? 'editor') as StaffRole;
+
+  if (!email.includes('@') || !fullName || password.length < MIN_PASSWORD_LENGTH) {
+    return c.redirect(`/admin/users?error=Valid+email,+name,+and+${MIN_PASSWORD_LENGTH}%2B+char+password+required`, 302);
+  }
+  if (!canManageTargetRole(session.user.role, role)) {
+    return c.redirect('/admin/users?error=You+do+not+have+permission+to+assign+that+role', 302);
+  }
+
+  const hash = await hashPassword(password, c.env?.SESSION_PEPPER ?? '');
+  const id = `usr_${crypto.randomUUID().slice(0, 12)}`;
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare('INSERT INTO users (id, email, full_name, role, password_hash, is_active) VALUES (?, ?, ?, ?, ?, 1)')
+        .bind(id, email, fullName, role, hash),
+      c.env.DB.prepare('INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(`aud_${crypto.randomUUID()}`, session.userId, 'ADD_STAFF_USER', 'user', id, JSON.stringify({ email, role })),
+    ]);
+  } catch {
+    return c.redirect('/admin/users?error=A+user+with+that+email+already+exists', 302);
+  }
+  return c.redirect('/admin/users?msg=Staff+account+created', 302);
+});
+
+adminExtendedRoutes.post('/users/:id/delete', requirePermission('users:manage_editors'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const targetId = c.req.param('id');
+  if (targetId === session.userId) return c.redirect('/admin/users?error=Cannot+remove+your+own+account', 302);
+
+  const target = await c.env.DB.prepare('SELECT email, role FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ email: string; role: StaffRole }>();
+  if (!target || !canManageTargetRole(session.user.role, target.role)) {
+    return c.redirect('/admin/users?error=Insufficient+permissions+to+remove+this+account', 302);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId),
+    c.env.DB.prepare('INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(`aud_${crypto.randomUUID()}`, session.userId, 'REMOVE_STAFF_USER', 'user', targetId, JSON.stringify({ email: target.email })),
+  ]);
+  return c.redirect('/admin/users?msg=Staff+account+removed', 302);
+});
+
+adminExtendedRoutes.post('/users/change-password', async (c) => {
+  const session = c.get('session');
+  if (!session) return c.redirect('/admin/login', 302);
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+
+  const cur = String(form.current_password ?? '');
+  const nextPw = String(form.new_password ?? '');
+  const conf = String(form.confirm_password ?? '');
+  if (nextPw.length < MIN_PASSWORD_LENGTH || nextPw !== conf) {
+    return c.redirect(`/admin/users?error=Passwords+must+match+and+be+${MIN_PASSWORD_LENGTH}%2B+characters`, 302);
+  }
+
+  const user = await c.env.DB.prepare('SELECT password_hash FROM users WHERE id = ?')
+    .bind(session.userId)
+    .first<{ password_hash: string }>();
+  const pepper = c.env?.SESSION_PEPPER ?? '';
+  if (!user || !(await verifyPassword(cur, user.password_hash, pepper))) {
+    return c.redirect('/admin/users?error=Current+password+is+incorrect', 302);
+  }
+
+  const newHash = await hashPassword(nextPw, pepper);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET password_hash = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?")
+      .bind(newHash, session.userId),
+    c.env.DB.prepare('INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(`aud_${crypto.randomUUID()}`, session.userId, 'CHANGE_PASSWORD', 'user', session.userId, '{}'),
+  ]);
+  return c.redirect('/admin/users?msg=Password+updated+successfully', 302);
+});
+
+adminExtendedRoutes.get('/users/backup.json', requirePermission('backups:manage'), async (c) => {
+  const db = c.env.DB;
+  const [settings, posts, events, people, media, kb, leads, alumni] = await Promise.all([
+    db.prepare('SELECT * FROM settings').all(),
+    db.prepare('SELECT * FROM posts').all(),
+    db.prepare('SELECT * FROM events').all(),
+    db.prepare('SELECT * FROM people').all(),
+    db.prepare('SELECT * FROM media').all(),
+    db.prepare('SELECT * FROM kb_articles').all(),
+    db.prepare('SELECT * FROM leads').all(),
+    db.prepare('SELECT * FROM alumni_records').all(),
+  ]);
+  c.header('Content-Disposition', `attachment; filename="jnanavahini-d1-backup-${getIstDateString()}.json"`);
+  return c.json({
+    exportedAt: new Date().toISOString(),
+    settings: settings.results ?? [],
+    posts: posts.results ?? [],
+    events: events.results ?? [],
+    people: people.results ?? [],
+    media: media.results ?? [],
+    kb_articles: kb.results ?? [],
+    leads: leads.results ?? [],
+    alumni_records: alumni.results ?? [],
+  });
+});

@@ -1,147 +1,169 @@
 import { Hono } from 'hono';
-import { z } from 'zod';
 import type { Env } from '../env';
 import type { AuthVariables } from '../middleware/session';
 import { requirePermission } from '../middleware/require-role';
 import { verifyPassword } from '../lib/auth/password';
-import { decryptTotpSecret, requiresMfa, verifyTotpCode } from '../lib/auth/totp';
 import {
   buildSessionCookie,
   createSession,
   revokeOtherUserSessions,
   revokeSession,
+  sha256Hex,
 } from '../lib/auth/sessions';
-import { checkLoginLock, clearLoginFailures, recordLoginFailure } from '../middleware/turnstile';
 import { verifyCsrfToken } from '../middleware/csrf';
-import { hasPermission } from '../lib/auth/rbac';
 import { sanitizeHtml } from '../lib/sanitize';
 import { bumpContentVersion, savePostRevision } from '../lib/content';
-import { normalizeKannadaGlossary } from '../config/glossary';
-import { AI_MODELS } from '../config/models';
-import { SITE_CONFIG, type StaffRole } from '../config/site';
 import { AdminLayout } from '../views/AdminLayout';
+import { validateUploadBytes } from '../lib/upload';
 
 export const adminRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
+const LOCKOUT_THRESHOLD = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
+const R2_FREE_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB
+
+function parseYouTubeId(url: string): string | null {
+  const m = String(url || '').match(
+    /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/,
+  );
+  return m ? m[1]! : null;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// ---------------------------------------------------------------------------
+// Login / Logout
+// ---------------------------------------------------------------------------
 adminRoutes.get('/login', (c) => {
-  const err = c.req.query('error') ?? '';
+  const session = c.get('session');
+  if (session) return c.redirect('/admin', 302);
+  const err = c.req.query('error');
   return c.html(
-    <AdminLayout title="Staff Sign In" session={null}>
-      <div class="w-full max-w-md bg-white p-7 sm:p-8 rounded-2xl border border-slate-200 shadow-lg">
-        <div class="flex flex-col items-center text-center mb-6">
-          <div class="w-12 h-12 rounded-2xl bg-forest-50 border border-forest-200 text-forest-800 flex items-center justify-center mb-3">
-            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              <path d="m9 12 2 2 4-4" />
+    <AdminLayout title="Jnanavahini Staff Login" session={null}>
+      <div class="w-full max-w-md bg-white p-8 rounded-2xl border border-slate-200 shadow-lg">
+        <div class="text-center mb-6">
+          <div class="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-forest-800 flex items-center justify-center mx-auto mb-3">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
             </svg>
           </div>
           <h1 class="font-heading text-2xl font-bold text-forest-900">Jnanavahini Staff Login</h1>
-          <p class="text-xs text-slate-500 mt-1">Authorized Staff Sign In • Jnanavahini Institutions, Koppa</p>
+          <p class="text-xs text-slate-500 mt-1">Authorized Staff Sign In · Seva Vahini Trust (R.)</p>
         </div>
 
-        {err ? <p class="bg-red-50 border border-red-200 text-red-700 text-xs font-medium p-3 rounded-xl mb-4">{err}</p> : null}
+        {err && (
+          <div class="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+            {err}
+          </div>
+        )}
 
         <form method="post" action="/admin/login" class="space-y-4">
           <div>
             <label for="email" class="block text-xs font-semibold text-slate-700 mb-1">Staff Email</label>
-            <input id="email" name="email" type="email" required placeholder="name@jnanavahinikoppa.in" class="w-full border border-slate-300 focus:border-forest-700 rounded-xl px-3.5 py-2.5 text-sm" />
+            <input
+              id="email"
+              name="email"
+              type="email"
+              required
+              autocomplete="username"
+              placeholder="sevavahinitrust@gmail.com"
+              class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-forest-700"
+            />
           </div>
           <div>
             <label for="password" class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
-            <input id="password" name="password" type="password" required minlength={12} class="w-full border border-slate-300 focus:border-forest-700 rounded-xl px-3.5 py-2.5 text-sm" />
+            <input
+              id="password"
+              name="password"
+              type="password"
+              required
+              autocomplete="current-password"
+              class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-forest-700"
+            />
           </div>
-          <div>
-            <label for="totp" class="block text-xs font-semibold text-slate-700 mb-1">Authenticator Code (Required for Owner/Admin)</label>
-            <input id="totp" name="totp" inputmode="numeric" pattern="[0-9]{6}" placeholder="6-digit code" class="w-full border border-slate-300 focus:border-forest-700 rounded-xl px-3.5 py-2.5 text-sm font-mono tracking-widest" />
-          </div>
-          <button type="submit" class="w-full bg-forest-900 hover:bg-forest-800 text-white font-bold py-2.5 rounded-xl text-sm shadow-sm transition-colors cursor-pointer">
+          <button
+            type="submit"
+            class="w-full bg-forest-900 hover:bg-forest-800 text-white py-2.5 rounded-xl font-semibold text-sm transition-colors cursor-pointer"
+          >
             Sign In to Staff Panel
           </button>
         </form>
 
-        <div class="mt-5 pt-4 border-t border-slate-100 text-[11px] text-slate-500 text-center">
-          Protected by PBKDF2-SHA256 verification, 5-attempt rate lockout &amp; TOTP MFA.
+        <div class="mt-5 pt-4 border-t border-slate-100 text-[11px] text-slate-500 text-center leading-relaxed">
+          PBKDF2-SHA256 verification · 5-attempt 15-min lockout · D1 audit trail
         </div>
       </div>
     </AdminLayout>,
   );
 });
 
-const LoginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(12),
-  totp: z.string().optional(),
-});
-
 adminRoutes.post('/login', async (c) => {
-  const db = c.env?.DB;
-  if (!db) return c.text('Database unavailable', 503);
-
   const form = await c.req.parseBody();
-  const parsed = LoginSchema.safeParse({
-    email: String(form.email ?? '').trim().toLowerCase(),
-    password: String(form.password ?? ''),
-    totp: form.totp ? String(form.totp).trim() : undefined,
-  });
-  if (!parsed.success) {
-    return c.redirect('/admin/login?error=Invalid+credentials+format', 302);
-  }
+  const email = String(form.email ?? '').trim().toLowerCase();
+  const password = String(form.password ?? '');
+  const db = c.env?.DB;
+  if (!db) return c.redirect('/admin/login?error=Database+unavailable', 302);
 
-  const lockKey = `login:${parsed.data.email}`;
-  const lock = await checkLoginLock(db, lockKey);
-  if (lock.locked) {
-    return c.redirect(`/admin/login?error=Account+locked.+Try+again+in+${lock.retryAfterSec}s`, 302);
+  const ip = c.req.header('CF-Connecting-IP') ?? 'local';
+  const lockKey = await sha256Hex(`${email}|${ip}`);
+  const now = Date.now();
+
+  const attempt = await db
+    .prepare('SELECT failures, locked_until FROM login_attempts WHERE key = ?')
+    .bind(lockKey)
+    .first<{ failures: number; locked_until: number }>();
+
+  if (attempt && attempt.locked_until > now) {
+    return c.redirect('/admin/login?error=Too+many+attempts.+Try+again+in+15+minutes.', 302);
   }
 
   const user = await db
-    .prepare('SELECT id, email, role, password_hash, totp_secret_enc, totp_enabled, is_active FROM users WHERE email = ?')
-    .bind(parsed.data.email)
-    .first<Record<string, unknown>>();
+    .prepare('SELECT id, email, full_name, role, password_hash, is_active FROM users WHERE email = ?')
+    .bind(email)
+    .first<{ id: string; email: string; full_name: string; role: string; password_hash: string; is_active: number }>();
 
-  if (!user || Number(user.is_active) !== 1) {
-    await recordLoginFailure(db, lockKey);
+  const pepper = c.env?.SESSION_PEPPER ?? '';
+  const valid = user && user.is_active === 1 && (await verifyPassword(password, user.password_hash, pepper));
+
+  if (!valid) {
+    const failures = (attempt?.failures ?? 0) + 1;
+    const lockedUntil = failures >= LOCKOUT_THRESHOLD ? now + LOCKOUT_MS : 0;
+    await db
+      .prepare('INSERT OR REPLACE INTO login_attempts (key, failures, locked_until, updated_at) VALUES (?, ?, ?, ?)')
+      .bind(lockKey, failures, lockedUntil, now)
+      .run();
     return c.redirect('/admin/login?error=Invalid+email+or+password', 302);
   }
 
-  const ok = await verifyPassword(parsed.data.password, String(user.password_hash), c.env.SESSION_PEPPER);
-  if (!ok) {
-    await recordLoginFailure(db, lockKey);
-    return c.redirect('/admin/login?error=Invalid+email+or+password', 302);
-  }
-
-  const role = user.role as StaffRole;
-  const totpEnabled = Number(user.totp_enabled) === 1;
-  let mfaVerified = false;
-
-  if (requiresMfa(role) || totpEnabled) {
-    if (!user.totp_secret_enc || !parsed.data.totp) {
-      return c.redirect('/admin/login?error=6-digit+TOTP+code+required+for+this+account', 302);
-    }
-    const secret = await decryptTotpSecret(String(user.totp_secret_enc), c.env.TOTP_ENC_KEY);
-    const validTotp = await verifyTotpCode(secret, parsed.data.totp);
-    if (!validTotp) {
-      await recordLoginFailure(db, lockKey);
-      return c.redirect('/admin/login?error=Invalid+TOTP+code', 302);
-    }
-    mfaVerified = true;
-  }
-
-  await clearLoginFailures(db, lockKey);
-  const { rawToken } = await createSession(db, String(user.id), {
-    mfaVerified,
-    userAgent: c.req.header('User-Agent') ?? undefined,
+  await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(lockKey).run();
+  const ipHash = await sha256Hex(ip);
+  const { rawToken } = await createSession(db, user.id, {
+    mfaVerified: true,
+    ipHash,
+    userAgent: c.req.header('User-Agent') ?? '',
   });
+  await db
+    .prepare('INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(`aud_${crypto.randomUUID()}`, user.id, 'LOGIN_SUCCESS', 'user', user.id, JSON.stringify({ email: user.email, role: user.role }))
+    .run();
 
   const isHttps = new URL(c.req.url).protocol === 'https:';
   c.header('Set-Cookie', buildSessionCookie(rawToken, isHttps));
-  return c.redirect('/admin/', 302);
+  return c.redirect('/admin', 302);
 });
 
 adminRoutes.post('/logout', async (c) => {
   const session = c.get('session');
-  const form = await c.req.parseBody();
-  if (session && verifyCsrfToken(session.csrfToken, String(form._csrf ?? ''))) {
-    await revokeSession(c.env.DB, session.tokenHash);
+  if (session && c.env?.DB) {
+    const form = await c.req.parseBody();
+    if (verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+      await revokeSession(c.env.DB, session.tokenHash);
+    }
   }
   const isHttps = new URL(c.req.url).protocol === 'https:';
   c.header('Set-Cookie', buildSessionCookie('', isHttps, true));
@@ -152,380 +174,946 @@ adminRoutes.post('/sessions/revoke-others', async (c) => {
   const session = c.get('session');
   if (!session) return c.redirect('/admin/login', 302);
   const form = await c.req.parseBody();
-  if (!verifyCsrfToken(session.csrfToken, String(form._csrf ?? ''))) {
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
     return c.text('Invalid CSRF token', 403);
   }
   await revokeOtherUserSessions(c.env.DB, session.userId, session.tokenHash);
-  return c.redirect('/admin/?msg=Other+devices+signed+out', 302);
+  return c.redirect('/admin/users?msg=Other+sessions+revoked', 302);
 });
 
+// ---------------------------------------------------------------------------
+// 1. Overview & Audit Dashboard
+// ---------------------------------------------------------------------------
 adminRoutes.get('/', async (c) => {
   const session = c.get('session');
   if (!session) return c.redirect('/admin/login', 302);
 
-  const db = c.env.DB;
-  const leadsCount = (await db.prepare('SELECT COUNT(*) AS n FROM leads').first<{ n: number }>())?.n ?? 0;
-  const alumniCount = (await db.prepare('SELECT COUNT(*) AS n FROM alumni_records').first<{ n: number }>())?.n ?? 0;
-  const noticesCount = (await db.prepare("SELECT COUNT(*) AS n FROM posts WHERE status = 'published'").first<{ n: number }>())?.n ?? 0;
-  const eventsCount = (await db.prepare("SELECT COUNT(*) AS n FROM events WHERE status = 'published'").first<{ n: number }>())?.n ?? 0;
-  const pendingMedia = (await db.prepare("SELECT COUNT(*) AS n FROM media WHERE consent_status = 'pending'").first<{ n: number }>())?.n ?? 0;
+  const db = c.env?.DB;
+  const [postsRow, eventsRow, leadsRow, alumniRow, mediaRow, settingsRows, auditRows] = db
+    ? await Promise.all([
+        db.prepare("SELECT COUNT(*) as c FROM posts WHERE status = 'published'").first<{ c: number }>(),
+        db.prepare("SELECT COUNT(*) as c FROM events WHERE status = 'published'").first<{ c: number }>(),
+        db.prepare('SELECT COUNT(*) as c FROM leads').first<{ c: number }>(),
+        db.prepare('SELECT COUNT(*) as c FROM alumni_records').first<{ c: number }>(),
+        db.prepare('SELECT COUNT(*) as c FROM media').first<{ c: number }>(),
+        db.prepare("SELECT key, value FROM settings WHERE key IN ('stat_students', 'stat_teaching_staff', 'stat_support_staff')").all<{ key: string; value: string }>(),
+        db
+          .prepare(
+            `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, u.email
+             FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
+             ORDER BY a.created_at DESC LIMIT 12`,
+          )
+          .all<Record<string, string>>(),
+      ])
+    : [null, null, null, null, null, { results: [] }, { results: [] }];
 
-  let recentLogs: Array<Record<string, string>> = [];
-  try {
-    recentLogs =
-      (
-        await db
-          .prepare('SELECT action, actor_id, entity_type, created_at FROM audit_logs ORDER BY created_at DESC LIMIT 8')
-          .all<Record<string, string>>()
-      ).results ?? [];
-  } catch {
-    recentLogs = [];
-  }
-
-  const msg = c.req.query('msg') ?? '';
+  const settingsMap = new Map((settingsRows?.results ?? []).map((r) => [r.key, r.value]));
+  const studentCount = settingsMap.get('stat_students') ?? '742+';
+  const staffSummary = `${settingsMap.get('stat_teaching_staff') ?? '42'} + ${settingsMap.get('stat_support_staff') ?? '14'}`;
 
   return c.html(
-    <AdminLayout title="Campus Overview" session={session} activePath="/admin/">
-      <div class="space-y-7">
+    <AdminLayout title="Overview & Audit" session={session} activeNav="overview">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
-          <h1 class="font-heading text-2xl sm:text-3xl font-bold text-forest-900">Campus Overview</h1>
-          <p class="text-xs sm:text-sm text-slate-500 mt-1">
-            Welcome, {session.user.fullName} — Live figures from Cloudflare D1. Use any shortcut below to manage website content.
-          </p>
+          <h1 class="font-heading text-2xl font-bold text-forest-900">Campus Overview</h1>
+          <p class="text-xs text-slate-500 mt-0.5">Live metrics powered by Cloudflare D1 &amp; R2</p>
         </div>
+        <a
+          href="/admin/analytics"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 text-forest-900 border border-emerald-200 text-xs font-semibold hover:bg-emerald-100 transition-colors"
+        >
+          View Usage &amp; AI Analytics →
+        </a>
+      </div>
 
-        {msg ? <div class="bg-forest-50 border border-forest-200 text-forest-900 text-xs font-semibold px-4 py-2.5 rounded-xl">{msg}</div> : null}
-
-        {/* 6-Card Color-Tinted KPI Strip matching v1 */}
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-          <div class="bg-forest-50 rounded-2xl p-4 border border-forest-200/80">
-            <div class="text-[11px] font-semibold text-forest-800">Students</div>
-            <div class="font-heading text-2xl font-extrabold text-forest-900 mt-1">742+</div>
-          </div>
-          <div class="bg-forest-50 rounded-2xl p-4 border border-forest-200/80">
-            <div class="text-[11px] font-semibold text-forest-800">Staff</div>
-            <div class="font-heading text-2xl font-extrabold text-forest-900 mt-1">50</div>
-          </div>
-          <div class="bg-white rounded-2xl p-4 border border-slate-200">
-            <div class="text-[11px] font-semibold text-slate-500">Active Notices</div>
-            <div class="font-heading text-2xl font-extrabold text-slate-900 mt-1">{noticesCount}</div>
-          </div>
-          <div class="bg-white rounded-2xl p-4 border border-slate-200">
-            <div class="text-[11px] font-semibold text-slate-500">Events</div>
-            <div class="font-heading text-2xl font-extrabold text-slate-900 mt-1">{eventsCount}</div>
-          </div>
-          <div class="bg-saffron-50 rounded-2xl p-4 border border-saffron-200">
-            <div class="text-[11px] font-semibold text-saffron-700">Admissions</div>
-            <div class="font-heading text-2xl font-extrabold text-saffron-700 mt-1">{leadsCount}</div>
-          </div>
-          <div class="bg-white rounded-2xl p-4 border border-slate-200">
-            <div class="text-[11px] font-semibold text-slate-500">Alumni</div>
-            <div class="font-heading text-2xl font-extrabold text-slate-900 mt-1">{alumniCount}</div>
-          </div>
+      {/* 6-Card Color-Tinted KPI Strip (v1 Signature) */}
+      <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+        <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+          <div class="text-[11px] font-semibold text-emerald-800">Students</div>
+          <div class="text-2xl font-extrabold text-forest-900 mt-1">{studentCount}</div>
+          <div class="text-[10px] text-emerald-700/80 mt-0.5">Pre-KG to PUC</div>
         </div>
-
-        {/* Colored Quick Actions Bar matching v1 */}
-        <div class="flex flex-wrap items-center gap-2.5">
-          <a href="/admin/notices" class="inline-flex items-center gap-1.5 bg-forest-900 hover:bg-forest-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-xs transition-colors">
-            Publish Notice (EN/KN)
-          </a>
-          <a href="/admin/leads" class="inline-flex items-center gap-1.5 bg-saffron-500 hover:bg-saffron-600 text-forest-950 text-xs font-bold px-4 py-2.5 rounded-xl shadow-xs transition-colors">
-            Review Admission Leads ({leadsCount})
-          </a>
-          <a href="/admin/alumni" class="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors">
-            Alumni Directory ({alumniCount})
-          </a>
-          <a href="/admin/poster-studio" class="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors">
-            Poster Studio v2
-          </a>
-          <a href="/admin/media" class="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors">
-            Photo Consent ({pendingMedia} pending)
-          </a>
+        <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+          <div class="text-[11px] font-semibold text-emerald-800">Staff (T + S)</div>
+          <div class="text-2xl font-extrabold text-forest-900 mt-1">{staffSummary}</div>
+          <div class="text-[10px] text-emerald-700/80 mt-0.5">Teaching &amp; Support</div>
         </div>
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+          <div class="text-[11px] font-semibold text-slate-600">Active Notices</div>
+          <div class="text-2xl font-extrabold text-slate-900 mt-1">{postsRow?.c ?? 0}</div>
+          <div class="text-[10px] text-slate-500 mt-0.5">Published live</div>
+        </div>
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+          <div class="text-[11px] font-semibold text-slate-600">Events</div>
+          <div class="text-2xl font-extrabold text-slate-900 mt-1">{eventsRow?.c ?? 0}</div>
+          <div class="text-[10px] text-slate-500 mt-0.5">Calendar items</div>
+        </div>
+        <div class="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/70">
+          <div class="text-[11px] font-semibold text-amber-800">Admissions</div>
+          <div class="text-2xl font-extrabold text-amber-900 mt-1">{leadsRow?.c ?? 0}</div>
+          <div class="text-[10px] text-amber-700/80 mt-0.5">Inquiries CRM</div>
+        </div>
+        <div class="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/70">
+          <div class="text-[11px] font-semibold text-amber-800">Alumni / Media</div>
+          <div class="text-2xl font-extrabold text-amber-900 mt-1">
+            {alumniRow?.c ?? 0} <span class="text-sm font-semibold text-amber-700">/ {mediaRow?.c ?? 0}</span>
+          </div>
+          <div class="text-[10px] text-amber-700/80 mt-0.5">Records / Gallery</div>
+        </div>
+      </div>
 
-        {/* Recent Admin Activity Audit Log matching v1 */}
-        <section>
-          <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-3">
+      {/* Quick Actions Row */}
+      <div class="flex flex-wrap gap-2.5 mb-7">
+        <a href="/admin/notices" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold transition-colors">
+          ✨ Draft AI Circular
+        </a>
+        <a href="/admin/media" class="px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-forest-950 text-xs font-bold transition-colors">
+          + Upload Photos &amp; Videos
+        </a>
+        <a href="/admin/events" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
+          + Add Event
+        </a>
+        <a href="/admin/knowledge" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
+          Edit AI Knowledge Base
+        </a>
+        <a href="/admin/users" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
+          Manage Staff Users
+        </a>
+      </div>
+
+      {/* Recent Admin Activity Audit Log */}
+      <div class="rounded-2xl border border-slate-200 overflow-hidden">
+        <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+          <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500">
             RECENT ADMIN ACTIVITY AUDIT LOG
           </h2>
-          <div class="bg-slate-50/70 rounded-2xl border border-slate-200 p-4 space-y-2">
-            {recentLogs.length > 0 ? (
-              recentLogs.map((log) => (
-                <div class="bg-white rounded-xl border border-slate-200/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div class="flex items-center gap-2.5">
-                    <span class="px-2.5 py-0.5 rounded-md bg-forest-50 text-forest-800 font-bold uppercase tracking-wide text-[10px] border border-forest-200">
-                      {log.action}
-                    </span>
-                    <span class="font-medium text-slate-800">{log.actor_id || session.user.email}</span>
-                    {log.entity_type ? <span class="text-slate-400">· {log.entity_type}</span> : null}
-                  </div>
-                  <span class="font-mono text-[11px] text-slate-400">{log.created_at}</span>
-                </div>
-              ))
-            ) : (
-              <div class="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between text-xs">
-                <div class="flex items-center gap-2.5">
-                  <span class="px-2.5 py-0.5 rounded-md bg-forest-50 text-forest-800 font-bold uppercase tracking-wide text-[10px] border border-forest-200">
-                    SESSION_ACTIVE
+          <span class="text-[11px] text-slate-400">Cloudflare D1</span>
+        </div>
+        <div class="divide-y divide-slate-100">
+          {(auditRows?.results ?? []).length === 0 ? (
+            <div class="p-6 text-center text-xs text-slate-500">No audit entries recorded yet.</div>
+          ) : (
+            (auditRows?.results ?? []).map((row) => (
+              <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/70">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 uppercase shrink-0">
+                    {row.action}
                   </span>
-                  <span class="font-medium text-slate-800">{session.user.email} — Role: {session.user.role}</span>
+                  <span class="font-medium text-slate-800 truncate">{row.email || 'System'}</span>
+                  {row.target_type && (
+                    <span class="text-slate-400 truncate">
+                      · {row.target_type} {row.target_id ? `(${row.target_id.slice(0, 14)})` : ''}
+                    </span>
+                  )}
                 </div>
-                <span class="text-[11px] text-slate-400">Active now</span>
+                <span class="text-[11px] text-slate-400 shrink-0">{(row.created_at || '').replace('T', ' ').slice(0, 16)} UTC</span>
               </div>
-            )}
-          </div>
-        </section>
-
-        <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
-          <form method="post" action="/admin/sessions/revoke-others">
-            <input type="hidden" name="_csrf" value={session.csrfToken} />
-            <button type="submit" class="border border-slate-300 hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer">
-              Sign out other devices
-            </button>
-          </form>
+            ))
+          )}
         </div>
       </div>
     </AdminLayout>,
   );
 });
 
+// ---------------------------------------------------------------------------
+// 2. Notice Board + AI Circular Drafter + Auto-Translate
+// ---------------------------------------------------------------------------
 adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
-  const posts =
-    (
-      await c.env.DB.prepare(
-        `SELECT p.id, p.slug, p.status, p.publish_at, p.expire_at, pi.title
-         FROM posts p
-         LEFT JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = 'en'
-         ORDER BY p.created_at DESC LIMIT 25`,
-      ).all<Record<string, string>>()
-    ).results ?? [];
+  const msg = c.req.query('msg');
+  const rows = (
+    await c.env.DB.prepare(
+      `SELECT p.id, p.type, p.status, p.publish_at, p.created_at,
+              en.title AS en_title, en.excerpt AS en_excerpt,
+              kn.title AS kn_title
+       FROM posts p
+       LEFT JOIN posts_i18n en ON en.post_id = p.id AND en.lang = 'en'
+       LEFT JOIN posts_i18n kn ON kn.post_id = p.id AND kn.lang = 'kn'
+       ORDER BY p.created_at DESC LIMIT 40`,
+    ).all<Record<string, string>>()
+  ).results ?? [];
 
   return c.html(
-    <AdminLayout title="Notices (EN / KN)" session={session} activePath="/admin/notices">
-      <div class="space-y-6">
-        <div>
-          <h1 class="font-heading text-2xl font-bold text-forest-900">Notice Board (Bilingual EN / ಕನ್ನಡ)</h1>
-          <p class="text-xs text-slate-500 mt-1">Create and publish school circulars side-by-side in English and Kannada.</p>
+    <AdminLayout title="Notice Board" session={session} activeNav="notices">
+      {msg && (
+        <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+          {msg}
         </div>
+      )}
 
-        <form method="post" action="/admin/notices" class="bg-slate-50/70 p-6 rounded-2xl border border-slate-200 space-y-4">
-          <input type="hidden" name="_csrf" value={session.csrfToken} />
-          <div class="grid md:grid-cols-2 gap-4">
-            <div>
-              <label for="title_en" class="block text-xs font-semibold text-slate-700 mb-1">English Title</label>
-              <input id="title_en" name="title_en" required class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm" />
-            </div>
-            <div>
-              <label for="title_kn" class="block text-xs font-semibold text-slate-700 mb-1">Kannada Title (ಕನ್ನಡ ಶೀರ್ಷಿಕೆ)</label>
-              <input id="title_kn" name="title_kn" class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm" />
-            </div>
-          </div>
-          <div class="grid md:grid-cols-2 gap-4">
-            <div>
-              <label for="body_en" class="block text-xs font-semibold text-slate-700 mb-1">English Body</label>
-              <textarea id="body_en" name="body_en" rows={4} required class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm" />
-            </div>
-            <div>
-              <label for="body_kn" class="block text-xs font-semibold text-slate-700 mb-1">Kannada Body (ಕನ್ನಡ ವಿವರ)</label>
-              <textarea id="body_kn" name="body_kn" rows={4} class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm" />
-            </div>
-          </div>
-          <div class="grid md:grid-cols-3 gap-4">
-            <div>
-              <label for="publish_at" class="block text-xs font-semibold text-slate-700 mb-1">Schedule Publish (ISO / Optional)</label>
-              <input id="publish_at" name="publish_at" placeholder="2026-12-10T09:00:00Z" class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm" />
-            </div>
-            <div>
-              <label for="expire_at" class="block text-xs font-semibold text-slate-700 mb-1">Auto-Expire (ISO / Optional)</label>
-              <input id="expire_at" name="expire_at" placeholder="2026-12-31T18:00:00Z" class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm" />
-            </div>
-            <div>
-              <label for="action" class="block text-xs font-semibold text-slate-700 mb-1">Workflow</label>
-              <select id="action" name="action" class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm">
-                <option value="publish">Publish Now (Simple Workflow)</option>
-                <option value="draft">Save Draft / Schedule</option>
-              </select>
-            </div>
-          </div>
-          <button type="submit" class="bg-forest-900 hover:bg-forest-800 text-white font-bold px-6 py-2.5 rounded-xl text-sm shadow-xs cursor-pointer">
-            Save &amp; Publish Notice
+      {/* AI Circular Drafter Banner (v1 Signature) */}
+      <div class="p-4 sm:p-5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 mb-6">
+        <div class="flex items-center gap-2.5 mb-3">
+          <span class="w-7 h-7 rounded-lg bg-forest-900 text-saffron-400 flex items-center justify-center text-sm font-bold">✦</span>
+          <h2 class="text-sm font-bold text-forest-900">
+            AI Circular Drafter — Type 1 Rough Line → Auto-Fill EN + ಕನ್ನಡ Notice &amp; WhatsApp Message
+          </h2>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <input
+            id="ai-circular-prompt"
+            type="text"
+            placeholder="e.g., School holiday tomorrow due to heavy rain in Koppa; PU test moved to Monday"
+            class="flex-1 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-forest-700"
+          />
+          <button
+            id="ai-circular-btn"
+            type="button"
+            class="px-4 py-2.5 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs shrink-0 transition-colors cursor-pointer"
+          >
+            ✨ Draft Notice + WhatsApp
           </button>
-        </form>
-
-        <div>
-          <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-3">Published &amp; Draft Notices</h2>
-          <ul class="space-y-2.5">
-            {posts.map((p) => (
-              <li class="bg-white p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-3 text-sm">
-                <div>
-                  <div class="font-bold text-forest-900">{p.title ?? p.slug}</div>
-                  <div class="text-[11px] text-slate-500 mt-0.5">/{p.slug}</div>
-                </div>
-                <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-forest-50 text-forest-800 border border-forest-200 uppercase">
-                  {p.status}
-                </span>
-              </li>
-            ))}
-          </ul>
         </div>
+        <div id="ai-circular-status" class="text-xs text-forest-800 mt-2 hidden" />
+        <div id="ai-whatsapp-box" class="mt-3 hidden bg-white rounded-xl border border-emerald-200 p-3">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="text-[11px] font-bold text-emerald-800 uppercase">Ready-to-Send WhatsApp Parent Broadcast</span>
+            <button
+              id="ai-whatsapp-copy"
+              type="button"
+              class="px-2.5 py-1 rounded-lg bg-forest-900 text-white text-[11px] font-semibold cursor-pointer"
+            >
+              Copy Message
+            </button>
+          </div>
+          <pre id="ai-whatsapp-text" class="text-xs text-slate-700 whitespace-pre-wrap font-sans leading-relaxed" />
+        </div>
+      </div>
+
+      {/* Publish New Campus Notice (Bilingual) */}
+      <form method="post" action="/admin/notices" class="p-5 rounded-2xl border border-slate-200 bg-white mb-7 space-y-4">
+        <input type="hidden" name="csrf_token" value={session.csrfToken} />
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h1 class="font-heading text-lg font-bold text-forest-900">Publish New Campus Notice (Bilingual)</h1>
+          <button
+            type="button"
+            data-ai-translate="notice"
+            class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            ✨ Auto-Translate EN → ಕನ್ನಡ (AI)
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <input
+            id="notice-en-title"
+            name="en_title"
+            required
+            placeholder="English Title (e.g., PUC Science Admissions Open)"
+            class="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+          />
+          <input
+            id="notice-kn-title"
+            name="kn_title"
+            placeholder="Kannada Title (e.g., ಪಿಯುಸಿ ವಿಜ್ಞಾನ ಪ್ರವೇಶಾತಿ ಪ್ರಾರಂಭ)"
+            class="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+          />
+          <textarea
+            id="notice-en-body"
+            name="en_body"
+            rows={2}
+            placeholder="Short English details"
+            class="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+          />
+          <textarea
+            id="notice-kn-body"
+            name="kn_body"
+            rows={2}
+            placeholder="Short Kannada details"
+            class="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+          />
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <select name="type" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+            <option value="notice">Notice / Circular</option>
+            <option value="achievement">Achievement</option>
+            <option value="news">Campus News</option>
+          </select>
+          <select name="status" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+            <option value="published">Publish Immediately</option>
+            <option value="draft">Save as Draft</option>
+          </select>
+          <button
+            type="submit"
+            class="px-5 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-sm font-semibold transition-colors cursor-pointer"
+          >
+            Add Live Notice
+          </button>
+        </div>
+      </form>
+
+      {/* Current Active Notices */}
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-bold text-sm text-slate-800">Current Active Notices ({rows.length})</h2>
+        <a href="/admin/notices/export.json" class="text-xs font-semibold text-forest-800 hover:underline">
+          Download notices.json
+        </a>
+      </div>
+      <div class="space-y-2.5">
+        {rows.map((n) => (
+          <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="font-semibold text-sm text-slate-900">
+                {n.en_title || '(Untitled)'}
+                {n.kn_title ? <span class="text-slate-500 font-normal"> / {n.kn_title}</span> : null}
+              </div>
+              <div class="text-xs text-slate-500 mt-0.5">
+                <span class="uppercase font-semibold text-forest-800">{n.type}</span> · {n.status} · {(n.created_at || '').slice(0, 10)}
+              </div>
+            </div>
+            <form method="post" action={`/admin/notices/${n.id}/delete`} class="m-0">
+              <input type="hidden" name="csrf_token" value={session.csrfToken} />
+              <button
+                type="submit"
+                data-confirm="Delete this notice?"
+                class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Delete
+              </button>
+            </form>
+          </div>
+        ))}
       </div>
     </AdminLayout>,
   );
-});
-
-const NoticeSchema = z.object({
-  title_en: z.string().min(3).max(200),
-  title_kn: z.string().max(240).optional(),
-  body_en: z.string().min(3),
-  body_kn: z.string().optional(),
-  publish_at: z.string().optional(),
-  expire_at: z.string().optional(),
-  action: z.enum(['publish', 'draft']).default('publish'),
-  _csrf: z.string(),
 });
 
 adminRoutes.post('/notices', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
   const form = await c.req.parseBody();
-  const parsed = NoticeSchema.safeParse({
-    title_en: String(form.title_en ?? '').trim(),
-    title_kn: String(form.title_kn ?? '').trim(),
-    body_en: String(form.body_en ?? ''),
-    body_kn: String(form.body_kn ?? ''),
-    publish_at: String(form.publish_at ?? '').trim() || undefined,
-    expire_at: String(form.expire_at ?? '').trim() || undefined,
-    action: form.action === 'draft' ? 'draft' : 'publish',
-    _csrf: String(form._csrf ?? ''),
-  });
-  if (!parsed.success) return c.text('Invalid notice payload', 400);
-  if (!verifyCsrfToken(session.csrfToken, parsed.data._csrf)) return c.text('Invalid CSRF token', 403);
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return c.text('Invalid CSRF token', 403);
+  }
+  const enTitle = String(form.en_title ?? '').trim();
+  if (!enTitle) return c.redirect('/admin/notices?msg=English+title+is+required', 302);
+  const knTitle = String(form.kn_title ?? '').trim() || enTitle;
+  const enBody = sanitizeHtml(String(form.en_body ?? '').trim());
+  const knBody = sanitizeHtml(String(form.kn_body ?? '').trim() || enBody);
+  const type = ['notice', 'circular', 'achievement', 'news'].includes(String(form.type)) ? String(form.type) : 'notice';
+  const status = String(form.status) === 'draft' ? 'draft' : 'published';
 
-  const canPublish = hasPermission(session.user.role, 'content:publish', SITE_CONFIG.workflow.simple_workflow);
-  const status = parsed.data.action === 'publish' ? (canPublish ? 'published' : 'in_review') : 'draft';
-  const postId = `post_${crypto.randomUUID().slice(0, 8)}`;
-  const slug = `${parsed.data.title_en.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50)}-${postId.slice(-4)}`;
-  const cleanEn = sanitizeHtml(parsed.data.body_en);
-  const cleanKn = sanitizeHtml(parsed.data.body_kn ?? '');
+  const id = `post_${crypto.randomUUID()}`;
+  const slug = `${enTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${id.slice(-6)}`;
   const nowIso = new Date().toISOString();
 
   await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO posts (id, type, slug, status, publish_at, expire_at, author_id)
-       VALUES (?, 'notice', ?, ?, ?, ?, ?)`,
-    ).bind(postId, slug, status, parsed.data.publish_at ?? nowIso, parsed.data.expire_at ?? null, session.userId),
+      'INSERT INTO posts (id, type, slug, status, publish_at, author_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).bind(id, type, slug, status, status === 'published' ? nowIso : null, session.userId, nowIso, nowIso),
     c.env.DB.prepare(
-      `INSERT INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status)
-       VALUES (?, 'en', ?, ?, ?, 'original')`,
-    ).bind(postId, parsed.data.title_en, cleanEn.slice(0, 180), cleanEn),
+      'INSERT INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(id, 'en', enTitle, enBody.slice(0, 220), `<p>${enBody}</p>`, 'original'),
     c.env.DB.prepare(
-      `INSERT INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status)
-       VALUES (?, 'kn', ?, ?, ?, ?)`,
-    ).bind(
-      postId,
-      parsed.data.title_kn || parsed.data.title_en,
-      (cleanKn || cleanEn).slice(0, 180),
-      cleanKn || cleanEn,
-      parsed.data.title_kn ? 'reviewed' : 'machine',
-    ),
+      'INSERT INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(id, 'kn', knTitle, knBody.slice(0, 220), `<p>${knBody}</p>`, 'reviewed'),
     c.env.DB.prepare(
-      `INSERT INTO search_index (entity_type, entity_id, lang, slug, url, title, body)
-       VALUES ('post', ?, 'en', ?, ?, ?, ?)`,
-    ).bind(postId, slug, `/en/notices/${slug}`, parsed.data.title_en, cleanEn),
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'PUBLISH_NOTICE', 'post', id, JSON.stringify({ title: enTitle })),
   ]);
 
-  await savePostRevision(c.env.DB, postId, parsed.data, session.userId);
+  await savePostRevision(c.env.DB, id, { enTitle, knTitle, enBody, knBody, status }, session.userId);
   await bumpContentVersion(c.env.DB);
-  return c.redirect('/admin/notices', 302);
+  return c.redirect('/admin/notices?msg=Notice+published+successfully', 302);
 });
 
+adminRoutes.post('/notices/:id/delete', requirePermission('content:publish'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return c.text('Invalid CSRF token', 403);
+  }
+  const id = c.req.param('id');
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM search_index WHERE entity_id = ?').bind(id),
+    c.env.DB.prepare(
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'DELETE_NOTICE', 'post', id, '{}'),
+  ]);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/notices?msg=Notice+deleted', 302);
+});
+
+adminRoutes.get('/notices/export.json', requirePermission('content:draft'), async (c) => {
+  const rows = (
+    await c.env.DB.prepare(
+      `SELECT p.id, p.type, p.status, p.created_at, en.title AS en_title, en.excerpt AS en_desc, kn.title AS kn_title, kn.excerpt AS kn_desc
+       FROM posts p
+       LEFT JOIN posts_i18n en ON en.post_id = p.id AND en.lang = 'en'
+       LEFT JOIN posts_i18n kn ON kn.post_id = p.id AND kn.lang = 'kn'
+       ORDER BY p.created_at DESC`,
+    ).all()
+  ).results ?? [];
+  c.header('Content-Disposition', 'attachment; filename="notices.json"');
+  return c.json({ notices: rows });
+});
+
+// Keep legacy /admin/api/translate endpoint working for backwards compatibility
 adminRoutes.post('/api/translate', requirePermission('content:draft'), async (c) => {
-  const body = (await c.req.json()) as { text?: string };
-  const text = (body.text ?? '').trim();
-  if (!text) return c.json({ error: 'Empty text' }, 400);
-  if (!c.env.AI) return c.json({ translated: text, tr_status: 'machine' });
+  const session = c.get('session')!;
+  const body: { text?: string; csrf_token?: string } = await c.req.json<{ text?: string; csrf_token?: string }>().catch(() => ({}));
+  if (!verifyCsrfToken(session.csrfToken, body.csrf_token ?? c.req.header('X-CSRF-Token'))) {
+    return c.json({ error: 'Invalid CSRF token' }, 403);
+  }
+  const text = String(body.text ?? '').trim();
+  if (!text) return c.json({ translated: '' });
+  if (!c.env?.AI) return c.json({ translated: text, fallback: true });
 
-  const out = (await c.env.AI.run(AI_MODELS.translation as keyof AiModels, {
-    text,
-    source_lang: 'eng_Latn',
-    target_lang: 'kan_Knda',
-  } as never)) as { translated_text?: string };
-
-  const normalized = normalizeKannadaGlossary(out?.translated_text ?? text);
-  return c.json({ translated: normalized, tr_status: 'machine' });
+  try {
+    const out = (await c.env.AI.run('@cf/ai4bharat/indictrans2-en-indic-1B' as keyof AiModels, {
+      text: text.slice(0, 1500),
+      source_lang: 'eng_Latn',
+      target_lang: 'kan_Knda',
+    } as never)) as { translated_text?: string; response?: string };
+    return c.json({ translated: (out?.translated_text ?? out?.response ?? text).trim() });
+  } catch {
+    return c.json({ translated: text, fallback: true });
+  }
 });
 
+// ---------------------------------------------------------------------------
+// 3. Photos & Videos (R2 Storage Meter + Bulk Upload + Vision AI + YouTube/MP4 + Consent)
+// ---------------------------------------------------------------------------
 adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
-  const items =
-    (
+  const msg = c.req.query('msg');
+
+  const albums = (
+    await c.env.DB.prepare('SELECT id, slug, title_en FROM albums ORDER BY sort_order ASC, created_at DESC').all<{
+      id: string;
+      slug: string;
+      title_en: string;
+    }>()
+  ).results ?? [];
+
+  let items: Array<Record<string, unknown>> = [];
+  let totalBytes = 0;
+  try {
+    items = (
       await c.env.DB.prepare(
-        'SELECT id, kind, legacy_r2_key, caption_en, consent_status FROM media ORDER BY created_at DESC LIMIT 30',
-      ).all<Record<string, string>>()
+        `SELECT m.id, m.kind, m.legacy_r2_key, m.youtube_id, m.mime_type, m.caption_en, m.caption_kn,
+                m.consent_status, m.size_bytes, m.academic_year, m.created_at, a.title_en AS album_title
+         FROM media m LEFT JOIN albums a ON a.id = m.album_id
+         ORDER BY m.created_at DESC LIMIT 80`,
+      ).all<Record<string, unknown>>()
     ).results ?? [];
+    totalBytes = items.reduce((acc, r) => acc + Number(r.size_bytes ?? 0), 0);
+  } catch {
+    // Fallback if migration 0003 columns are not yet applied
+    items = (
+      await c.env.DB.prepare(
+        `SELECT m.id, m.kind, m.legacy_r2_key, m.youtube_id, m.mime_type, m.caption_en, m.caption_kn,
+                m.consent_status, m.created_at, a.title_en AS album_title
+         FROM media m LEFT JOIN albums a ON a.id = m.album_id
+         ORDER BY m.created_at DESC LIMIT 80`,
+      ).all<Record<string, unknown>>()
+    ).results ?? [];
+  }
+
+  // Also check live R2 bucket size if available
+  let r2Count = items.filter((i) => Boolean(i.legacy_r2_key)).length;
+  if (c.env?.MEDIA_BUCKET) {
+    try {
+      const listed = await c.env.MEDIA_BUCKET.list({ limit: 500 });
+      r2Count = listed.objects.length;
+      totalBytes = listed.objects.reduce((s, o) => s + o.size, 0);
+    } catch {
+      // Keep D1 estimate
+    }
+  }
+
+  const pct = Math.min(100, Number(((totalBytes / R2_FREE_QUOTA_BYTES) * 100).toFixed(2)));
+  const remainingPhotos = Math.max(0, Math.floor((R2_FREE_QUOTA_BYTES - totalBytes) / (200 * 1024)));
 
   return c.html(
-    <AdminLayout title="Photos & Consent" session={session} activePath="/admin/media">
-      <div class="space-y-5">
-        <div>
-          <h1 class="font-heading text-2xl font-bold text-forest-900">Media Library &amp; Student Photo Consent</h1>
-          <p class="text-xs sm:text-sm text-slate-600 mt-1">
-            Photos marked <strong>pending</strong> or <strong>withdrawn</strong> are blocked at the SQL query layer from appearing on any public page.
-          </p>
+    <AdminLayout title="Photos & Videos" session={session} activeNav="media">
+      {msg && (
+        <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+          {msg}
         </div>
-        <div class="grid md:grid-cols-3 gap-4">
-          {items.map((m) => (
-            <div class="bg-slate-50/70 p-4 rounded-xl border border-slate-200 text-sm">
-              <p class="font-bold text-forest-900">{m.caption_en || m.id}</p>
-              <p class="text-xs text-slate-600 mt-1.5">
-                Consent:{' '}
-                <span class="inline-block px-2 py-0.5 rounded-full bg-forest-50 text-forest-800 font-bold border border-forest-200">
-                  {m.consent_status}
-                </span>
-              </p>
-            </div>
-          ))}
+      )}
+
+      {/* Cloudflare R2 Free-Tier Storage Meter (v1 Signature) */}
+      <div class="p-4 sm:p-5 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 mb-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div class="text-sm font-bold text-forest-900">Cloudflare R2 Free-Tier Storage (10 GB Free)</div>
+          <div class="text-xs font-bold text-forest-800">
+            {formatBytes(totalBytes)} / 10,240 MB ({pct}%)
+          </div>
+        </div>
+        <div class="w-full h-2.5 bg-white rounded-full overflow-hidden border border-emerald-200">
+          <div class="h-full bg-forest-800 rounded-full" style={`width:${Math.max(1, pct)}%`} />
+        </div>
+        <div class="text-[11px] text-slate-600 mt-2">
+          {r2Count} file(s) stored in Cloudflare R2 · ~{remainingPhotos.toLocaleString('en-IN')} compressed photos capacity remaining in free tier.
         </div>
       </div>
+
+      {/* Dual Upload Cards: Bulk Photos (Left) + Video / YouTube (Right) */}
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8">
+        {/* Bulk Upload Photos */}
+        <form id="media-photo-form" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h2 class="font-bold text-sm text-forest-900">Bulk Upload Photos (Auto-Compressed)</h2>
+              <p class="text-[11px] text-slate-500 mt-0.5">JPEG / PNG / WebP · auto-compressed in browser before R2 upload</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold shrink-0">
+              ~200 KB/photo
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input
+              id="photo-album"
+              name="album"
+              list="album-suggestions"
+              value={albums[0]?.title_en ?? 'Rajatha Jnana Sambhrama (2026)'}
+              placeholder="Album Name"
+              class="border border-slate-200 rounded-xl px-3 py-2 text-xs"
+            />
+            <datalist id="album-suggestions">
+              {albums.map((a) => (
+                <option value={a.title_en} />
+              ))}
+              <option value="Rajatha Jnana Sambhrama (2026)" />
+              <option value="Campus Life & Sports" />
+              <option value="PU College & Labs" />
+            </datalist>
+            <select id="photo-year" name="academic_year" class="border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+              <option value="2026-27">2026-27</option>
+              <option value="2025-26">2025-26</option>
+              <option value="2024-25">2024-25</option>
+            </select>
+          </div>
+
+          <input
+            id="photo-files"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-forest-900 hover:file:bg-emerald-100"
+          />
+
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span class="text-xs font-semibold text-slate-700">Captions (EN &amp; ಕನ್ನಡ)</span>
+            <button
+              id="ai-vision-caption-btn"
+              type="button"
+              class="px-3 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-semibold cursor-pointer"
+            >
+              ✨ Suggest Bilingual Caption (Vision AI)
+            </button>
+          </div>
+
+          <input
+            id="photo-caption-en"
+            name="caption_en"
+            placeholder="Caption or Event Prefix (optional for bulk — auto-numbers)"
+            class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs"
+          />
+          <input
+            id="photo-caption-kn"
+            name="caption_kn"
+            placeholder="Kannada Caption (optional)"
+            class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs"
+          />
+
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Student Minor Consent Status</label>
+            <select id="photo-consent" name="consent_status" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+              <option value="not_required">Not Required (Campus / Crowd / Official Event)</option>
+              <option value="obtained">Guardian Consent Obtained (Safe to display publicly)</option>
+              <option value="pending">Pending Consent (Held from public gallery)</option>
+            </select>
+          </div>
+
+          <button
+            id="photo-upload-btn"
+            type="submit"
+            class="w-full py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            Compress &amp; Publish Photo(s)
+          </button>
+          <div id="photo-upload-status" class="text-xs text-forest-800 hidden" />
+        </form>
+
+        {/* Add Video (YouTube Recommended or MP4/WebM) */}
+        <form id="media-video-form" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h2 class="font-bold text-sm text-forest-900">Add Video / Livestream (YouTube Recommended)</h2>
+              <p class="text-[11px] text-slate-500 mt-0.5">Paste a YouTube video or livestream link, or upload a short clip</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 text-[10px] font-bold shrink-0">
+              0 MB R2
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input
+              id="video-album"
+              name="album"
+              list="album-suggestions"
+              value={albums[0]?.title_en ?? 'Rajatha Jnana Sambhrama (2026)'}
+              placeholder="Album Name"
+              class="border border-slate-200 rounded-xl px-3 py-2 text-xs"
+            />
+            <select id="video-year" name="academic_year" class="border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+              <option value="2026-27">2026-27</option>
+              <option value="2025-26">2025-26</option>
+              <option value="2024-25">2024-25</option>
+            </select>
+          </div>
+
+          <input
+            id="video-youtube-url"
+            name="youtube_url"
+            type="url"
+            placeholder="YouTube URL (best for free tier: https://youtu.be/... or /live/...)"
+            class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs"
+          />
+
+          <div class="text-center text-[11px] text-slate-400">— or upload a short MP4/WebM clip (max 50 MB) —</div>
+
+          <input
+            id="video-file"
+            type="file"
+            accept="video/mp4,video/webm"
+            class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-900 hover:file:bg-amber-100"
+          />
+
+          <input
+            id="video-caption-en"
+            name="caption_en"
+            placeholder="English Video Title"
+            class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs"
+          />
+          <input
+            id="video-caption-kn"
+            name="caption_kn"
+            placeholder="Kannada Video Title (optional)"
+            class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs"
+          />
+
+          <button
+            id="video-upload-btn"
+            type="submit"
+            class="w-full py-2.5 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-forest-950 text-xs font-bold transition-colors cursor-pointer"
+          >
+            Publish Video to Gallery
+          </button>
+          <div id="video-upload-status" class="text-xs text-forest-800 hidden" />
+        </form>
+      </div>
+
+      {/* Published Gallery Items */}
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-bold text-sm text-slate-800">Published Gallery Items ({items.length})</h2>
+        <a href="/admin/media/export.json" class="text-xs font-semibold text-forest-800 hover:underline">
+          Download gallery.json
+        </a>
+      </div>
+
+      {items.length === 0 ? (
+        <div class="p-8 rounded-2xl border border-dashed border-slate-300 text-center text-xs text-slate-500">
+          No gallery items uploaded yet. Upload compressed photos or paste a YouTube event/livestream link above.
+        </div>
+      ) : (
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {items.map((item) => {
+            const id = String(item.id);
+            const kind = String(item.kind ?? 'image');
+            const mime = String(item.mime_type ?? '');
+            const r2Key = String(item.legacy_r2_key ?? '');
+            const ytId = String(item.youtube_id ?? '');
+            const consent = String(item.consent_status ?? 'not_required');
+            const isVideo = kind === 'youtube' || mime.startsWith('video/');
+            return (
+              <div class="rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col">
+                <div class="aspect-video bg-slate-100 relative overflow-hidden flex items-center justify-center">
+                  {kind === 'youtube' && ytId ? (
+                    <img
+                      src={`https://img.youtube.com/vi/${ytId}/hqdefault.jpg`}
+                      alt={String(item.caption_en || 'YouTube Video')}
+                      loading="lazy"
+                      class="w-full h-full object-cover"
+                    />
+                  ) : r2Key && !isVideo ? (
+                    <img
+                      src={`/api/media/${r2Key}`}
+                      alt={String(item.caption_en || 'Campus Photo')}
+                      loading="lazy"
+                      class="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span class="text-xs font-semibold text-slate-500">🎬 Video Clip ({mime || 'MP4'})</span>
+                  )}
+                  <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/70 text-white uppercase">
+                    {kind === 'youtube' ? 'YouTube' : isVideo ? 'Video' : 'Photo'}
+                  </span>
+                  <span
+                    class={
+                      consent === 'pending' || consent === 'withdrawn'
+                        ? 'absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white'
+                        : 'absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-700 text-white'
+                    }
+                  >
+                    {consent}
+                  </span>
+                </div>
+                <div class="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
+                  <div>
+                    <div class="text-xs font-semibold text-slate-900 line-clamp-2">
+                      {String(item.caption_en || 'Untitled Media')}
+                    </div>
+                    {item.caption_kn ? (
+                      <div class="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{String(item.caption_kn)}</div>
+                    ) : null}
+                    <div class="text-[10px] text-slate-400 mt-1">
+                      {String(item.album_title || 'General')} · {String(item.academic_year || '2026-27')}
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <form method="post" action={`/admin/media/${id}/consent`} class="flex items-center gap-1.5 m-0">
+                      <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                      <select name="consent_status" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] bg-white">
+                        <option value="not_required" selected={consent === 'not_required'}>not_required</option>
+                        <option value="obtained" selected={consent === 'obtained'}>obtained</option>
+                        <option value="pending" selected={consent === 'pending'}>pending</option>
+                        <option value="withdrawn" selected={consent === 'withdrawn'}>withdrawn</option>
+                      </select>
+                      <button type="submit" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer">
+                        Save
+                      </button>
+                    </form>
+                    <form method="post" action={`/admin/media/${id}/delete`} class="m-0">
+                      <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                      <button
+                        type="submit"
+                        data-confirm="Permanently delete this media item from R2 and gallery?"
+                        class="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </AdminLayout>,
   );
 });
 
+async function ensureAlbum(db: D1Database, albumTitle: string): Promise<string> {
+  const cleanTitle = albumTitle.trim() || 'Campus Gallery';
+  const slug = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'campus-gallery';
+  const existing = await db.prepare('SELECT id FROM albums WHERE slug = ?').bind(slug).first<{ id: string }>();
+  if (existing) return existing.id;
+  const id = `alb_${crypto.randomUUID().slice(0, 12)}`;
+  await db
+    .prepare('INSERT INTO albums (id, slug, title_en, title_kn) VALUES (?, ?, ?, ?)')
+    .bind(id, slug, cleanTitle, cleanTitle)
+    .run();
+  return id;
+}
+
+adminRoutes.post('/api/media/upload', requirePermission('content:draft'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  const csrf = String(form.csrf_token ?? c.req.header('X-CSRF-Token') ?? '');
+  if (!verifyCsrfToken(session.csrfToken, csrf)) {
+    return c.json({ error: 'Invalid CSRF token' }, 403);
+  }
+  const file = form.file;
+  if (!(file instanceof File)) {
+    return c.json({ error: 'No file provided.' }, 400);
+  }
+  if (!c.env?.MEDIA_BUCKET) {
+    return c.json({ error: 'R2 MEDIA_BUCKET is not bound in this environment.' }, 503);
+  }
+
+  const isVideo = file.type === 'video/mp4' || file.type === 'video/webm';
+  const bytes = new Uint8Array(await file.arrayBuffer());
+
+  let mimeType = file.type;
+  let ext = 'jpg';
+  if (isVideo) {
+    if (bytes.byteLength > MAX_VIDEO_BYTES) {
+      return c.json({ error: 'Video exceeds 50 MB limit. Use a YouTube link for longer videos.' }, 413);
+    }
+    ext = file.type === 'video/webm' ? 'webm' : 'mp4';
+  } else {
+    const check = validateUploadBytes(bytes, file.name);
+    if (!check.ok || !check.mime || check.mime === 'application/pdf') {
+      return c.json({ error: check.reason ?? 'Invalid image file.' }, 400);
+    }
+    mimeType = check.mime;
+    ext = check.mime === 'image/png' ? 'png' : check.mime === 'image/webp' ? 'webp' : 'jpg';
+  }
+
+  const year = String(form.academic_year ?? '2026-27').replace(/[^0-9-]/g, '') || '2026-27';
+  const albumTitle = String(form.album ?? 'Campus Gallery');
+  const captionEn = String(form.caption_en ?? '').trim() || file.name.replace(/\.[^.]+$/, '');
+  const captionKn = String(form.caption_kn ?? '').trim() || captionEn;
+  const consent = ['not_required', 'obtained', 'pending', 'withdrawn'].includes(String(form.consent_status))
+    ? String(form.consent_status)
+    : 'not_required';
+
+  const id = `med_${crypto.randomUUID().slice(0, 14)}`;
+  const r2Key = `${isVideo ? 'videos' : 'photos'}/${year}/${id}.${ext}`;
+  await c.env.MEDIA_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: mimeType } });
+
+  const albumId = await ensureAlbum(c.env.DB, albumTitle);
+  const kind = isVideo ? 'document' : 'image';
+
+  try {
+    await c.env.DB.prepare(
+      `INSERT INTO media (id, album_id, kind, legacy_r2_key, mime_type, alt_en, alt_kn, caption_en, caption_kn, consent_status, size_bytes, academic_year)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(id, albumId, kind, r2Key, mimeType, captionEn, captionKn, captionEn, captionKn, consent, bytes.byteLength, year)
+      .run();
+  } catch {
+    await c.env.DB.prepare(
+      `INSERT INTO media (id, album_id, kind, legacy_r2_key, mime_type, alt_en, alt_kn, caption_en, caption_kn, consent_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(id, albumId, kind, r2Key, mimeType, captionEn, captionKn, captionEn, captionKn, consent)
+      .run();
+  }
+
+  await c.env.DB.prepare(
+    'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(`aud_${crypto.randomUUID()}`, session.userId, isVideo ? 'UPLOAD_VIDEO' : 'UPLOAD_PHOTO', 'media', id, JSON.stringify({ r2Key, size: bytes.byteLength }))
+    .run();
+  await bumpContentVersion(c.env.DB);
+
+  return c.json({ ok: true, id, r2Key, url: `/api/media/${r2Key}`, sizeBytes: bytes.byteLength }, 201);
+});
+
+adminRoutes.post('/api/media/youtube', requirePermission('content:draft'), async (c) => {
+  const session = c.get('session')!;
+  const body: Record<string, string> = await c.req.json<Record<string, string>>().catch(() => ({} as Record<string, string>));
+  if (!verifyCsrfToken(session.csrfToken, body.csrf_token ?? c.req.header('X-CSRF-Token'))) {
+    return c.json({ error: 'Invalid CSRF token' }, 403);
+  }
+  const ytId = parseYouTubeId(body.youtube_url ?? '');
+  if (!ytId) {
+    return c.json({ error: 'Please paste a valid YouTube video or livestream URL (youtu.be or youtube.com).' }, 400);
+  }
+
+  const year = String(body.academic_year ?? '2026-27').replace(/[^0-9-]/g, '') || '2026-27';
+  const albumId = await ensureAlbum(c.env.DB, body.album ?? 'Event Videos & Livestreams');
+  const captionEn = String(body.caption_en ?? '').trim() || 'Campus Event Video';
+  const captionKn = String(body.caption_kn ?? '').trim() || captionEn;
+  const id = `med_${crypto.randomUUID().slice(0, 14)}`;
+
+  try {
+    await c.env.DB.prepare(
+      `INSERT INTO media (id, album_id, kind, youtube_id, alt_en, alt_kn, caption_en, caption_kn, consent_status, size_bytes, academic_year)
+       VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, 'not_required', 0, ?)`,
+    )
+      .bind(id, albumId, ytId, captionEn, captionKn, captionEn, captionKn, year)
+      .run();
+  } catch {
+    await c.env.DB.prepare(
+      `INSERT INTO media (id, album_id, kind, youtube_id, alt_en, alt_kn, caption_en, caption_kn, consent_status)
+       VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, 'not_required')`,
+    )
+      .bind(id, albumId, ytId, captionEn, captionKn, captionEn, captionKn)
+      .run();
+  }
+
+  await c.env.DB.prepare(
+    'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(`aud_${crypto.randomUUID()}`, session.userId, 'ADD_YOUTUBE_VIDEO', 'media', id, JSON.stringify({ ytId }))
+    .run();
+  await bumpContentVersion(c.env.DB);
+
+  return c.json({ ok: true, id, youtubeId: ytId }, 201);
+});
+
+adminRoutes.post('/media/:id/consent', requirePermission('content:publish'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return c.text('Invalid CSRF token', 403);
+  }
+  const id = c.req.param('id');
+  const status = String(form.consent_status ?? 'not_required');
+  if (!['not_required', 'obtained', 'pending', 'withdrawn'].includes(status)) {
+    return c.text('Invalid consent status', 400);
+  }
+  await c.env.DB.prepare('UPDATE media SET consent_status = ? WHERE id = ?').bind(status, id).run();
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/media?msg=Consent+status+updated', 302);
+});
+
+adminRoutes.post('/media/:id/delete', requirePermission('content:publish'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return c.text('Invalid CSRF token', 403);
+  }
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT legacy_r2_key FROM media WHERE id = ?')
+    .bind(id)
+    .first<{ legacy_r2_key: string | null }>();
+  if (existing?.legacy_r2_key && c.env?.MEDIA_BUCKET) {
+    await c.env.MEDIA_BUCKET.delete(existing.legacy_r2_key).catch(() => {});
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM media WHERE id = ?').bind(id),
+    c.env.DB.prepare(
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'DELETE_MEDIA', 'media', id, '{}'),
+  ]);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/media?msg=Media+item+deleted', 302);
+});
+
+adminRoutes.get('/media/export.json', requirePermission('content:draft'), async (c) => {
+  const rows = (await c.env.DB.prepare('SELECT * FROM media ORDER BY created_at DESC').all()).results ?? [];
+  c.header('Content-Disposition', 'attachment; filename="gallery.json"');
+  return c.json({ gallery: rows });
+});
+
+// ---------------------------------------------------------------------------
+// 4. Poster Studio
+// ---------------------------------------------------------------------------
 adminRoutes.get('/poster-studio', requirePermission('content:draft'), (c) => {
   const session = c.get('session')!;
   return c.html(
-    <AdminLayout title="Poster Studio v2" session={session} activePath="/admin/poster-studio">
-      <div class="space-y-5">
-        <div>
-          <h1 class="font-heading text-2xl font-bold text-forest-900">Poster Studio v2</h1>
-          <p class="text-xs text-slate-500 mt-1">Generate crisp bilingual WhatsApp, Instagram, and Open Graph posters (1080×1080 · 1080×1920 · 1200×630).</p>
+    <AdminLayout title="Poster Studio" session={session} activeNav="poster">
+      <h1 class="font-heading text-2xl font-bold text-forest-900 mb-2">Bilingual Poster Studio</h1>
+      <p class="text-xs text-slate-600 mb-5">
+        Generate branded 1080×1080 WhatsApp &amp; Instagram posters in English or Kannada directly in your browser.
+      </p>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        <div class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3">
+          <input id="ps-title" type="text" value="Admissions Open 2026–27" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <input id="ps-subtitle" type="text" value="Pre-KG to PUC · Koppa" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <textarea id="ps-body" rows={3} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm">
+            12-Year 100% SSLC Result · 100% II PUC Result · Science (PCMB/PCMC) &amp; Commerce (EBCA)
+          </textarea>
+          <button
+            id="ps-download"
+            type="button"
+            class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            Download PNG Poster
+          </button>
         </div>
-        <div class="grid md:grid-cols-2 gap-6">
-          <div class="bg-slate-50/70 p-5 rounded-2xl border border-slate-200 space-y-4">
-            <div>
-              <label for="ps-size" class="block text-xs font-semibold text-slate-700 mb-1">Format</label>
-              <select id="ps-size" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm">
-                <option value="1080x1080">Square 1080×1080 (WhatsApp / Instagram)</option>
-                <option value="1080x1920">Vertical 1080×1920 (Status / Reel)</option>
-                <option value="1200x630">Share Card 1200×630 (Open Graph)</option>
-              </select>
-            </div>
-            <div>
-              <label for="ps-title" class="block text-xs font-semibold text-slate-700 mb-1">Headline (EN / ಕನ್ನಡ)</label>
-              <input id="ps-title" value="Admissions Open 2026–27" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label for="ps-body" class="block text-xs font-semibold text-slate-700 mb-1">Details</label>
-              <textarea id="ps-body" rows={4} class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm">Nachiketha School &amp; Jnanavahini PU College (PCMB, PCMC, EBCA) · Kalidasa Road, Koppa</textarea>
-            </div>
-            <div class="flex gap-3">
-              <button id="ps-render" type="button" class="bg-forest-900 hover:bg-forest-800 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Render Poster</button>
-              <button id="ps-download" type="button" class="bg-saffron-500 hover:bg-saffron-600 text-forest-950 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Download PNG</button>
-            </div>
-          </div>
-          <div class="bg-slate-50/70 p-4 rounded-2xl border border-slate-200 flex items-center justify-center">
-            <canvas id="ps-canvas" width={540} height={540} class="max-w-full border rounded-xl bg-white" />
-          </div>
+        <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50 flex justify-center">
+          <canvas id="ps-canvas" width={540} height={540} class="w-full max-w-md rounded-xl shadow" />
         </div>
       </div>
       <script src="/assets/js/poster-studio.js" defer />
