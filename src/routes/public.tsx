@@ -183,6 +183,9 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
       ).results ?? []
     : [];
 
+  let statStudents = '742+';
+  let statTeaching = 42;
+  let statSupport = 14;
   let livestreamUrl = '';
   let livestreamTitle =
     lang === 'kn'
@@ -198,10 +201,15 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
       const settingRows =
         (
           await db
-            .prepare("SELECT key, value FROM settings WHERE key IN ('livestream_url', 'livestream_title', 'livestream_active')")
+            .prepare(
+              "SELECT key, value FROM settings WHERE key IN ('livestream_url', 'livestream_title', 'livestream_active', 'stat_students', 'stat_teaching_staff', 'stat_support_staff')",
+            )
             .all<{ key: string; value: string }>()
         ).results ?? [];
       const sMap = new Map(settingRows.map((r) => [r.key, r.value]));
+      if (sMap.get('stat_students')?.trim()) statStudents = sMap.get('stat_students')!.trim();
+      if (sMap.get('stat_teaching_staff')?.trim()) statTeaching = Number(sMap.get('stat_teaching_staff')) || statTeaching;
+      if (sMap.get('stat_support_staff')?.trim()) statSupport = Number(sMap.get('stat_support_staff')) || statSupport;
       livestreamUrl = (sMap.get('livestream_url') ?? '').trim();
       if (sMap.get('livestream_title')?.trim()) livestreamTitle = sMap.get('livestream_title')!.trim();
       livestreamActive = sMap.get('livestream_active') === '1' && Boolean(livestreamUrl);
@@ -356,7 +364,7 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
               {t(lang, 'home.hero_title')}
             </h1>
             <p class="text-sm sm:text-base text-forest-50/95 leading-relaxed mb-7 max-w-xl">
-              {t(lang, 'home.hero_sub')}
+              {t(lang, 'home.hero_sub').replace('742+', statStudents)}
             </p>
             <div class="flex flex-wrap items-center gap-3">
               <a
@@ -387,9 +395,9 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
       <div class="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-10 sm:-mt-12 mb-12">
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-5">
           <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-lg border border-slate-200/90">
-            <div class="font-heading text-2xl sm:text-3xl font-extrabold text-forest-900">742+</div>
+            <div class="font-heading text-2xl sm:text-3xl font-extrabold text-forest-900">{statStudents}</div>
             <div class="text-xs sm:text-sm font-bold text-forest-800 mt-1">
-              {lang === 'kn' ? 'ವಿದ್ಯಾರ್ಥಿಗಳು • 50 ಸಿಬ್ಬಂದಿ' : 'Students • 50 Staff'}
+              {lang === 'kn' ? `ವಿದ್ಯಾರ್ಥಿಗಳು • ${statTeaching + statSupport} ಸಿಬ್ಬಂದಿ` : `Students • ${statTeaching + statSupport} Staff`}
             </div>
             <div class="text-[11px] text-slate-500 mt-0.5">
               {lang === 'kn' ? '2002 ರಲ್ಲಿ 7 ವಿದ್ಯಾರ್ಥಿಗಳಿಂದ ಆರಂಭ' : 'Grown from 7 students in 2002'}
@@ -742,8 +750,17 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
   );
 });
 
-publicRoutes.get('/:lang{(en|kn)}/about', (c) => {
+publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
   const lang = parseLang(c.req.param('lang'));
+  let statStudents = '742+';
+  if (c.env?.DB) {
+    try {
+      const sRow = await c.env.DB.prepare("SELECT value FROM settings WHERE key = 'stat_students'").first<{ value: string }>();
+      if (sRow?.value?.trim()) statStudents = sRow.value.trim();
+    } catch {
+      // fallback
+    }
+  }
   const pillars = [
     {
       titleEn: 'Physically Vibrant',
@@ -824,8 +841,8 @@ publicRoutes.get('/:lang{(en|kn)}/about', (c) => {
       year: 'Dec 2026',
       titleEn: 'Silver Jubilee & Rajatha Bhavana (Belli Bhavana) Inauguration',
       titleKn: 'ರಜತ ಮಹೋತ್ಸವ ಮತ್ತು ಬೆಳ್ಳಿ ಭವನ ಲೋಕಾರ್ಪಣೆ',
-      descEn: 'Inauguration of ₹2.30 Crore Rajatha Bhavana (Belli Bhavana) on Dec 5, 2026 with Sringeri Sri Matha & Karnataka Bank CSR support, celebrating 25 years and 742+ students.',
-      descKn: 'ಡಿಸೆಂಬರ್ 5, 2026 ರಂದು ₹2.30 ಕೋಟಿ ವೆಚ್ಚದ ಬೆಳ್ಳಿ ಭವನ ಲೋಕಾರ್ಪಣೆ — 25 ವರ್ಷಗಳ ಸಂಭ್ರಮ ಹಾಗೂ 742+ ವಿದ್ಯಾರ್ಥಿಗಳು.',
+      descEn: `Inauguration of ₹2.30 Crore Rajatha Bhavana (Belli Bhavana) on Dec 5, 2026 with Sringeri Sri Matha & Karnataka Bank CSR support, celebrating 25 years and ${statStudents} students.`,
+      descKn: `ಡಿಸೆಂಬರ್ 5, 2026 ರಂದು ₹2.30 ಕೋಟಿ ವೆಚ್ಚದ ಬೆಳ್ಳಿ ಭವನ ಲೋಕಾರ್ಪಣೆ — 25 ವರ್ಷಗಳ ಸಂಭ್ರಮ ಹಾಗೂ ${statStudents} ವಿದ್ಯಾರ್ಥಿಗಳು.`,
     },
   ];
 
@@ -886,7 +903,7 @@ publicRoutes.get('/:lang{(en|kn)}/about', (c) => {
               OUR HUMBLE BEGINNINGS • MAY 23, 2002
             </span>
             <h2 class="font-heading text-2xl sm:text-3xl font-bold leading-snug">
-              {lang === 'kn' ? 'ಬಾಡಿಗೆ ಕೊಠಡಿಯ 7 ಮಕ್ಕಳಿಂದ 742+ ವಿದ್ಯಾರ್ಥಿಗಳವರೆಗೆ' : 'From Just 7 Children in a Temporary Rented Room to 742+ Students'}
+              {lang === 'kn' ? `ಬಾಡಿಗೆ ಕೊಠಡಿಯ 7 ಮಕ್ಕಳಿಂದ ${statStudents} ವಿದ್ಯಾರ್ಥಿಗಳವರೆಗೆ` : `From Just 7 Children in a Temporary Rented Room to ${statStudents} Students`}
             </h2>
             <p class="text-sm text-forest-100/90 leading-relaxed">
               Our story began with quiet conviction rather than grand buildings. In 1998, Prabodhini Shishu Mandira took its first steps on a home verandah. On May 23, 2002, service-minded citizens of Koppa — guided by Vidya Bharati Akhil Bharatiya Shiksha Sansthan and Prabodhini Gurukula, Hariharapura — started Nachiketha Higher Primary School with just 7 children in a temporary rented room at Bettigere Krishnabhatta Brahmana Vidyarthi Nilaya.
@@ -911,7 +928,7 @@ publicRoutes.get('/:lang{(en|kn)}/about', (c) => {
               </div>
             </div>
             <div class="bg-forest-800/80 border border-forest-700 rounded-2xl p-4 flex items-center gap-4">
-              <div class="w-12 h-12 rounded-xl bg-forest-700 text-white font-heading font-extrabold text-sm flex items-center justify-center shrink-0">742+</div>
+              <div class="w-12 h-12 rounded-xl bg-forest-700 text-white font-heading font-extrabold text-sm flex items-center justify-center shrink-0">{statStudents}</div>
               <div>
                 <div class="font-bold text-sm text-white">25 Years • Silver Jubilee 2026</div>
                 <div class="text-xs text-forest-200/85">5 wings from Pre-KG to PUC, Navachetana Seva &amp; Belli Bhavana</div>

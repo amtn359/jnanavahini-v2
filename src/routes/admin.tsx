@@ -498,23 +498,36 @@ adminRoutes.post('/notices', requirePermission('content:draft'), async (c) => {
   const slug = `${enTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${id.slice(-6)}`;
   const nowIso = new Date().toISOString();
 
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      'INSERT INTO posts (id, type, slug, status, publish_at, author_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).bind(id, type, slug, status, status === 'published' ? nowIso : null, session.userId, nowIso, nowIso),
-    c.env.DB.prepare(
-      'INSERT INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
-    ).bind(id, 'en', enTitle, enBody.slice(0, 220), `<p>${enBody}</p>`, 'original'),
-    c.env.DB.prepare(
-      'INSERT INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
-    ).bind(id, 'kn', knTitle, knBody.slice(0, 220), `<p>${knBody}</p>`, 'reviewed'),
-    c.env.DB.prepare(
-      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
-    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'PUBLISH_NOTICE', 'post', id, JSON.stringify({ title: enTitle })),
-  ]);
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        'INSERT INTO posts (id, type, slug, status, publish_at, author_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(id, type, slug, status, status === 'published' ? nowIso : null, session.userId || null, nowIso, nowIso),
+      c.env.DB.prepare(
+        'INSERT INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
+      ).bind(id, 'en', enTitle, enBody.slice(0, 220), `<p>${enBody}</p>`, 'original'),
+      c.env.DB.prepare(
+        'INSERT INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
+      ).bind(id, 'kn', knTitle, knBody.slice(0, 220), `<p>${knBody}</p>`, 'reviewed'),
+      c.env.DB.prepare(
+        'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+      ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'PUBLISH_NOTICE', 'post', id, JSON.stringify({ title: enTitle })),
+    ]);
+  } catch (err) {
+    console.error('POST /admin/notices D1 error:', err);
+    return c.redirect('/admin/notices?msg=Error+saving+notice.+Please+try+again', 302);
+  }
 
-  await savePostRevision(c.env.DB, id, { enTitle, knTitle, enBody, knBody, status }, session.userId);
-  await bumpContentVersion(c.env.DB);
+  try {
+    await savePostRevision(c.env.DB, id, { enTitle, knTitle, enBody, knBody, status }, session.userId);
+  } catch (err) {
+    console.warn('savePostRevision skipped:', err);
+  }
+  try {
+    await bumpContentVersion(c.env.DB);
+  } catch (err) {
+    console.warn('bumpContentVersion skipped:', err);
+  }
   return c.redirect('/admin/notices?msg=Notice+published+successfully', 302);
 });
 
