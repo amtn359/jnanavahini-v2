@@ -14,10 +14,12 @@ const VERIFIED_EMAILS = new Set<string>([
   SITE_CONFIG.contacts.trust.email.toLowerCase(),
 ]);
 
-const VERIFIED_PHONES = new Set<string>([
+const VERIFIED_PHONES_AND_ACCOUNTS = new Set<string>([
   ...SITE_CONFIG.contacts.puc.staff.map((s) => s.phone),
   SITE_CONFIG.contacts.puc.whatsappNumber,
   SITE_CONFIG.contacts.puc.whatsappNumber.slice(-10),
+  // Official Indian Bank Silver Jubilee SB Account (10 digits starting with 8)
+  '8399328620',
 ]);
 
 export function isPromptInjection(input: string): boolean {
@@ -31,7 +33,9 @@ export function stripUnverifiedContacts(text: string): string {
   return emailSafe.replace(/(?:\+?91[\s-]?)?[6-9]\d{9}\b/g, (match) => {
     const digits = match.replace(/\D/g, '');
     const last10 = digits.slice(-10);
-    return VERIFIED_PHONES.has(digits) || VERIFIED_PHONES.has(last10) ? match : '[contact office directly]';
+    return VERIFIED_PHONES_AND_ACCOUNTS.has(digits) || VERIFIED_PHONES_AND_ACCOUNTS.has(last10)
+      ? match
+      : '[contact office directly]';
   });
 }
 

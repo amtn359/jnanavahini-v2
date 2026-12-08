@@ -1,33 +1,55 @@
 @import "tailwindcss";
 
 @theme {
+  --color-forest-950: #082015;
   --color-forest-900: #0d3121;
   --color-forest-800: #14452f;
   --color-forest-700: #19573a;
   --color-forest-600: #1f6e49;
+  --color-forest-200: #aed7c2;
+  --color-forest-100: #d5ebdf;
   --color-forest-50: #eef7f2;
 
   --color-saffron-700: #b45309;
   --color-saffron-600: #d97706;
   --color-saffron-500: #f59e0b;
+  --color-saffron-400: #fbbf24;
+  --color-saffron-100: #fef3c7;
   --color-saffron-50: #fffbeb;
 
   --color-cream: #faf8f4;
 
-  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
-  --font-serif: "Merriweather", Georgia, serif;
-  --font-kn-sans: "Noto Sans Kannada", "Inter", system-ui, sans-serif;
-  --font-kn-serif: "Noto Serif Kannada", "Merriweather", Georgia, serif;
+  --font-sans: "Inter", "Noto Sans Kannada", system-ui, -apple-system, sans-serif;
+  --font-serif: "Merriweather", "Noto Serif Kannada", Georgia, serif;
+}
+
+body {
+  background-color: #faf8f4;
+  color: #1e293b;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+.font-heading {
+  font-family: "Merriweather", "Noto Serif Kannada", Georgia, serif;
 }
 
 :lang(kn) {
-  font-family: var(--font-kn-sans);
+  font-family: "Noto Sans Kannada", "Inter", system-ui, sans-serif;
   line-height: 1.8;
   letter-spacing: normal;
 }
 
+:lang(kn) .font-heading,
 :lang(kn) h1,
 :lang(kn) h2,
 :lang(kn) h3 {
-  font-family: var(--font-kn-serif);
+  font-family: "Noto Serif Kannada", "Merriweather", Georgia, serif;
+  line-height: 1.4;
+}
+
+.nav-link-active {
+  color: #0d3121;
+  font-weight: 700;
+  box-shadow: inset 0 -2.5px 0 0 #f59e0b;
 }

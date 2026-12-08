@@ -4,9 +4,9 @@ export function buildCspHeader(nonce: string): string {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' https://challenges.cloudflare.com https://static.cloudflareinsights.com`,
-    "style-src 'self'",
+    "style-src 'self' https://fonts.googleapis.com",
     "img-src 'self' data: https://i.ytimg.com",
-    "font-src 'self'",
+    "font-src 'self' https://fonts.gstatic.com",
     "frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com https://www.google.com",
     "connect-src 'self'",
     "base-uri 'self'",

@@ -10,8 +10,12 @@ export interface ShortcutAnswer {
 export function matchZeroNeuronShortcut(query: string, lang: Lang): ShortcutAnswer | null {
   const q = query.toLowerCase();
 
-  // 1. PU College phone / contacts
-  if (/(pu|puc|college|\+2|ಪಿಯು).*(phone|number|contact|call|whatsapp|ಫೋನ್|ಸಂಪರ್ಕ)|(phone|number|contact|ಫೋನ್).*(pu|puc|college|\+2|ಪಿಯು)/i.test(q)) {
+  // 1. PU College phone / contacts (covers both orderings including "call")
+  if (
+    /(pu|puc|college|\+2|ಪಿಯು).*(phone|number|contact|call|whatsapp|ಫೋನ್|ಸಂಪರ್ಕ)|(phone|number|contact|call|whatsapp|ಫೋನ್|ಸಂಪರ್ಕ).*(pu|puc|college|\+2|ಪಿಯು)/i.test(
+      q,
+    )
+  ) {
     const staff = SITE_CONFIG.contacts.puc.staff.map((s) => `${s.name}: ${s.phone}`).join(' · ');
     return {
       intent: 'puc_contact',
@@ -32,20 +36,20 @@ export function matchZeroNeuronShortcut(query: string, lang: Lang): ShortcutAnsw
       intent: 'navachetana',
       answer:
         lang === 'kn'
-          ? `ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣ ಕೇಂದ್ರವು ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (80G) ಆಶ್ರಯದಲ್ಲಿ 100% ಉಚಿತ IEP, ವಾಕ್ ಚಿಕಿತ್ಸೆ, ಫಿಸಿಯೋಥೆರಪಿ ಮತ್ತು ಪೋಷಕರ ಮಾರ್ಗದರ್ಶನ ನೀಡುತ್ತದೆ. ಸಂಪರ್ಕ: ${SITE_CONFIG.contacts.trust.email}.`
-          : `Navachetana Special Education & Therapy Centre is a 100% Free Seva by Seva Vahini Trust (80G), offering IEP, Speech Therapy, Physiotherapy, Occupational Guidance, and Parent Counseling. Contact: ${SITE_CONFIG.contacts.trust.email}.`,
+          ? `ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣ ಕೇಂದ್ರವು (2006 ರಿಂದ) ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (80G) ಆಶ್ರಯದಲ್ಲಿ 100% ಉಚಿತ IEP, ವಾಕ್ ಚಿಕಿತ್ಸೆ, ಫಿಸಿಯೋಥೆರಪಿ ಮತ್ತು ಪೋಷಕರ ಮಾರ್ಗದರ್ಶನ ನೀಡುತ್ತದೆ. ಸಂಪರ್ಕ: ${SITE_CONFIG.contacts.trust.email}.`
+          : `Navachetana Special Education & Therapy Centre (est. Feb 26, 2006) is a 100% Free Seva by Seva Vahini Trust (80G), offering IEP, Speech Therapy, Physiotherapy, Occupational Guidance, and Parent Counseling. Contact: ${SITE_CONFIG.contacts.trust.email}.`,
       links: [{ label: 'Navachetana Centre', url: `/${lang}/wings/navachetana` }],
     };
   }
 
-  // 3. PU Combinations (PCMB / PCMC / EBCA)
-  if (/(pcmb|pcmc|ebca|combination|stream|course|ವಿಭಾಗ|ಕೋರ್ಸ್)/i.test(q)) {
+  // 3. PU Combinations (PCMB / PCMC / EBCA / EBAC)
+  if (/(pcmb|pcmc|ebca|ebac|combination|stream|course|ವಿಭಾಗ|ಕೋರ್ಸ್)/i.test(q)) {
     return {
       intent: 'puc_streams',
       answer:
         lang === 'kn'
-          ? 'ಜ್ಞಾನವಾಹಿನೀ ಪಿಯು ಕಾಲೇಜಿನಲ್ಲಿ ವಿಜ್ಞಾನ (PCMB, PCMC) ಮತ್ತು ವಾಣಿಜ್ಯ (EBCA) ವಿಭಾಗಗಳಿವೆ. ಆಂಗ್ಲ ಭಾಷೆ (ಕಡ್ಡಾಯ) + ಕನ್ನಡ ಅಥವಾ ಸಂಸ್ಕೃತ ಹಾಗೂ ಮೊದಲ ದಿನದಿಂದಲೇ KCET/NEET/JEE/CA ತರಬೇತಿ ಲಭ್ಯ.'
-          : 'Jnanavahini PU College offers Science (PCMB, PCMC) and Commerce (EBCA) with English (mandatory) + Kannada or Sanskrit, plus Day-1 KCET/NEET/JEE, CA/CS & Banking coaching.',
+          ? 'ಜ್ಞಾನವಾಹಿನೀ ಪಿಯು ಕಾಲೇಜಿನಲ್ಲಿ ವಿಜ್ಞಾನ (PCMB, PCMC) ಮತ್ತು ವಾಣಿಜ್ಯ (EBCA/EBAC) ವಿಭಾಗಗಳಿವೆ. ಆಂಗ್ಲ ಭಾಷೆ (ಕಡ್ಡಾಯ) + ಕನ್ನಡ ಅಥವಾ ಸಂಸ್ಕೃತ ಹಾಗೂ ಮೊದಲ ದಿನದಿಂದಲೇ JEE/NEET/K-CET ಮತ್ತು CA/CS ಫೌಂಡೇಶನ್ ತರಬೇತಿ ಲಭ್ಯ.'
+          : 'Jnanavahini PU College offers Science (PCMB, PCMC) and Commerce (EBCA/EBAC) with English (mandatory) + Kannada or Sanskrit, plus integrated Day-1 JEE, NEET, K-CET, CA & CS Foundation coaching.',
       links: [{ label: 'PU College Programs', url: `/${lang}/wings/puc` }],
     };
   }
@@ -56,8 +60,8 @@ export function matchZeroNeuronShortcut(query: string, lang: Lang): ShortcutAnsw
       intent: 'puc_concession',
       answer:
         lang === 'kn'
-          ? 'SSLC ಯಲ್ಲಿ 95% ಕ್ಕಿಂತ ಹೆಚ್ಚು ಅಂಕ ಪಡೆದ ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಜ್ಞಾನವಾಹಿನೀ ಪಿಯು ಕಾಲೇಜಿನಲ್ಲಿ ವಿಶೇಷ ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಲಭ್ಯವಿದೆ. ವಿವರಗಳಿಗೆ ಪಿಯು ಕಚೇರಿ (8762564754) ಸಂಪರ್ಕಿಸಿ.'
-          : 'Students scoring above 95% in SSLC are eligible for the Jnanavahini PU College merit fee concession. For exact details, contact the PU office at 8762564754 or jnanavahinipu@gmail.com.',
+          ? 'SSLC ಯಲ್ಲಿ 95% ಮತ್ತು ಅದಕ್ಕಿಂತ ಹೆಚ್ಚು ಅಂಕ ಪಡೆದ ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಜ್ಞಾನವಾಹಿನೀ ಪಿಯು ಕಾಲೇಜಿನಲ್ಲಿ ವಿಶೇಷ ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಲಭ್ಯವಿದೆ. ವಿವರಗಳಿಗೆ ಪಿಯು ಕಚೇರಿ (8762564754) ಸಂಪರ್ಕಿಸಿ.'
+          : 'Students scoring 95% and above in SSLC are eligible for a special merit fee concession at Jnanavahini PU College. For exact details, contact the PU office at 8762564754 or jnanavahinipu@gmail.com.',
       links: [{ label: 'Admissions Enquiry', url: `/${lang}/admissions` }],
     };
   }
@@ -68,25 +72,25 @@ export function matchZeroNeuronShortcut(query: string, lang: Lang): ShortcutAnsw
       intent: 'hostels',
       answer:
         lang === 'kn'
-          ? 'ಜ್ಞಾನವಾಹಿನೀ ಪಿಯು ಕಾಲೇಜು ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಪ್ರತ್ಯೇಕ ಬಾಲಕರ ಮತ್ತು ಬಾಲಕಿಯರ ವಸತಿ ನಿಲಯ (ಹಾಸ್ಟೆಲ್) ಸೌಲಭ್ಯವಿದೆ.'
-          : 'Jnanavahini PU College provides separate, well-supervised Boys and Girls Hostels. Contact the PU office (8762564754) or mark "PU Hostel Needed" on the Admissions form.',
+          ? 'ಜ್ಞಾನವಾಹಿನೀ ಪಿಯು ಕಾಲೇಜು ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಪ್ರತ್ಯೇಕ ಬಾಲಕರ ಮತ್ತು ಬಾಲಕಿಯರ ವಸತಿ ನಿಲಯ (ಹಾಸ್ಟೆಲ್) ಹಾಗೂ ಮಾರ್ಗದರ್ಶಿತ ಅಧ್ಯಯನ ಅವಧಿ ಸೌಲಭ್ಯವಿದೆ.'
+          : 'Jnanavahini PU College provides separate, well-supervised Boys and Girls Hostels with guided study hours. Contact the PU office (8762564754) or mark "PU Hostel Needed" on the Admissions form.',
       links: [{ label: 'Admissions Form', url: `/${lang}/admissions` }],
     };
   }
 
-  // 6. Donations / Seva Vahini Trust / 80G / CSR
-  if (/(donate|donation|80g|12a|csr|seva\s*nidhi|trust|ದೇಣಿಗೆ|ಸೇವಾ\s*ನಿಧಿ|ಟ್ರಸ್ಟ್)/i.test(q)) {
+  // 6. Donations / Seva Vahini Trust / 80G / CSR / Bank Accounts
+  if (/(donate|donation|80g|12a|csr|seva\s*nidhi|trust|bank\s*account|ifsc|ದೇಣಿಗೆ|ಸೇವಾ\s*ನಿಧಿ|ಟ್ರಸ್ಟ್|ಬ್ಯಾಂಕ್)/i.test(q)) {
     return {
       intent: 'donate_trust',
       answer:
         lang === 'kn'
-          ? `ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.) ಗೆ ನೀಡುವ ದೇಣಿಗೆಗಳಿಗೆ 80G ಮತ್ತು 12A ತೆರಿಗೆ ವಿನಾಯಿತಿ ಹಾಗೂ CSR ಪಾಲುದಾರಿಕೆ ಲಭ್ಯವಿದೆ. ಸಂಪರ್ಕ: ${SITE_CONFIG.contacts.trust.email}.`
-          : `Donations to Seva Vahini Trust (R.) support Navachetana Free Special Education, Sharada Prasada Free Mid-Day Meals, and Rajatha Nidhi, and are eligible for 80G/12A tax exemption & CSR. Contact: ${SITE_CONFIG.contacts.trust.email}.`,
-      links: [{ label: 'Seva Nidhi (Donate)', url: `/${lang}/donate` }],
+          ? `ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (80G/12A/CSR): ಕರ್ನಾಟಕ ಬ್ಯಾಂಕ್, ಕೊಪ್ಪ ಶಾಖೆ — SB ಖಾತೆ: 4102500101084001, IFSC: KARB0000410. ರಜತ ಮಹೋತ್ಸವ ಬೆಳ್ಳಿ ಭವನ ಮತ್ತು ಅಭಿವೃದ್ಧಿ ನಿಧಿ (₹5 ಕೋಟಿ ಗುರಿ): ಇಂಡಿಯನ್ ಬ್ಯಾಂಕ್, ಕೊಪ್ಪ ಶಾಖೆ — Jnanavahini Shikshana samsthe Rajatha Mahothsava Samithi, SB ಖಾತೆ: 8399328620, IFSC: IDIB000K047. ಸಂಪರ್ಕ: ${SITE_CONFIG.contacts.trust.email}.`
+          : `Donations to Seva Vahini Trust (R.) are eligible for 80G/12A tax exemption & CSR. Regular Trust A/c: Karnataka Bank, Koppa Branch, SB A/c 4102500101084001, IFSC KARB0000410. Silver Jubilee Belli Bhavana & ₹5 Cr Appeal A/c: Indian Bank, Koppa Branch, "Jnanavahini Shikshana samsthe Rajatha Mahothsava Samithi", SB A/c 8399328620, IFSC IDIB000K047. Contact: ${SITE_CONFIG.contacts.trust.email}.`,
+      links: [{ label: 'Seva Nidhi & Bank Details', url: `/${lang}/donate` }],
     };
   }
 
-  // 7. Address / Location / Timings / School Office
+  // 7. Address / Location / School Office
   if (/(address|where|location|koppa|school\s*email|school\s*office|ವಿಳಾಸ|ಎಲ್ಲಿದೆ)/i.test(q)) {
     return {
       intent: 'address_school',
@@ -98,14 +102,14 @@ export function matchZeroNeuronShortcut(query: string, lang: Lang): ShortcutAnsw
     };
   }
 
-  // 8. SSLC Results / 100% streak
-  if (/(sslc|result|100%|pass\s*rate|ಫಲಿತಾಂಶ)/i.test(q)) {
+  // 8. Academic Results (SSLC 12-year 100% streak + Maiden 100% II PUC 2025-26)
+  if (/(sslc|result|100%|pass\s*rate|topper|distinction|ಫಲಿತಾಂಶ)/i.test(q)) {
     return {
       intent: 'sslc_results',
       answer:
         lang === 'kn'
-          ? 'ನಚಿಕೇತ ಪ್ರೌಢಶಾಲೆಯು ಸತತ 12 ವರ್ಷಗಳಿಂದ 100% SSLC ಫಲಿತಾಂಶವನ್ನು ದಾಖಲಿಸಿದೆ.'
-          : 'Nachiketha High School has achieved 12 consecutive years of 100% SSLC pass rate.',
+          ? 'ಜ್ಞಾನವಾಹಿನೀ ಪ್ರೌಢಶಾಲೆಯು ಸತತ 12 ವರ್ಷಗಳಿಂದ 100% SSLC ಫಲಿತಾಂಶ (ಕೊಪ್ಪ ತಾಲೂಕಿಗೆ ಪ್ರಥಮ, ರಾಜ್ಯಕ್ಕೆ 6ನೇ ಸ್ಥಾನ) ದಾಖಲಿಸಿದೆ. 2025–26ರ ಪ್ರಥಮ II PUC ಬ್ಯಾಚ್ ಸಹ 100% ಫಲಿತಾಂಶ (11 ವಿದ್ಯಾರ್ಥಿಗಳು: 8 ಅತ್ಯುನ್ನತ ಶ್ರೇಣಿ, 3 ಪ್ರಥಮ ಶ್ರೇಣಿ) ಪಡೆದು ಕೊಪ್ಪ ತಾಲೂಕಿನ ಏಕಮಾತ್ರ 100% ಪಿಯು ಕಾಲೇಜು ಎನಿಸಿದೆ.'
+          : 'Jnanavahini High School has achieved 12 consecutive years of 100% SSLC pass rate (1st in Koppa Taluk, 6th in Karnataka State). Our maiden 2025–26 II PUC batch also achieved 100% results (11 students: 8 Distinctions, 3 First Class) — the only PU college in Koppa Taluk with 100% pass rate.',
       links: [{ label: 'Academic Results', url: `/${lang}/results` }],
     };
   }
@@ -116,9 +120,60 @@ export function matchZeroNeuronShortcut(query: string, lang: Lang): ShortcutAnsw
       intent: 'fees_official',
       answer:
         lang === 'kn'
-          ? 'ನಿಖರವಾದ ಶುಲ್ಕ ವಿವರಗಳಿಗಾಗಿ ದಯವಿಟ್ಟು ಶಾಲಾ ಕಚೇರಿ (jnanavahinihighschool@gmail.com) ಅಥವಾ ಪಿಯು ಕಾಲೇಜು ಕಚೇರಿ (8762564754 / jnanavahinipu@gmail.com) ಸಂಪರ್ಕಿಸಿ. ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣವು 100% ಉಚಿತವಾಗಿದೆ.'
+          ? 'ನಿಖರವಾದ ಶುಲ್ಕ ವಿವರಗಳಿಗಾಗಿ ದಯವಿಟ್ಟು ಶಾಲಾ ಕಚೇರಿ (jnanavahinihighschool@gmail.com) ಅಥವಾ ಪಿಯು ಕಾಲೇಜು ಕಚೇರಿ (8762564754 / jnanavahinipu@gmail.com) ಸಂಪರ್ಕಿಸಿ. ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣವು 100% ಉಚಿತವಾಗಿದೆ ಹಾಗೂ 95%+ SSLC ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಪಿಯು ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಲಭ್ಯ.'
           : 'For exact fee schedules, please contact the School Office (jnanavahinihighschool@gmail.com) or PU College Office (8762564754 / jnanavahinipu@gmail.com). Note: Navachetana Special Education is 100% free and >95% SSLC scorers receive PU merit fee concession.',
       links: [{ label: 'Contact Office', url: `/${lang}/contact` }],
+    };
+  }
+
+  // 10. Leadership / Principal / Headmistress / Management
+  if (/(principal|headmistress|headmaster|president|secretary|leadership|management|ಪ್ರಾಂಶುಪಾಲ|ಮುಖ್ಯೋಪಾಧ್ಯಾಯಿನಿ|ಅಧ್ಯಕ್ಷ|ಕಾರ್ಯದರ್ಶಿ)/i.test(q)) {
+    return {
+      intent: 'leadership',
+      answer:
+        lang === 'kn'
+          ? 'ಜ್ಞಾನವಾಹಿನೀ ನಾಯಕತ್ವ: ಗೌರವಾಧ್ಯಕ್ಷರು — ಶ್ರೀ ಎಸ್.ವಿ. ವೆಂಕಟೇಶಮೂರ್ತಿ; ಅಧ್ಯಕ್ಷರು (ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ) — ಡಾ. ಜಿ.ಎಸ್. ಮಹಾಬಲ; ಕಾರ್ಯದರ್ಶಿ — ಶ್ರೀ ಕೆ.ಸಿ. ಆಸ್ತಿಕ ಹೆಬ್ಬಾರ್; ಅಧ್ಯಕ್ಷರು (ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್) — ಶ್ರೀ ಬಿ.ಕೆ. ಗಣೇಶ್ ರಾವ್; ಪ್ರಾಂಶುಪಾಲರು (ಪಿಯು ಮತ್ತು ಪ್ರೌಢಶಾಲೆ) — ಶ್ರೀ ಪ್ರದೀಪ್ ಕೆ.ಆರ್. (8762564754); ಮುಖ್ಯೋಪಾಧ್ಯಾಯಿನಿ (ಪ್ರಾಥಮಿಕ ಶಾಲೆ) — ಶ್ರೀಮತಿ ಆಶಾ ಟಿ.ವಿ.'
+          : 'Jnanavahini Leadership: Honorary President Sri S.V. Venkateshmurthy; Society President Dr. G.S. Mahabala; Vice President Sri K.R. Gopala Gowda; Secretary Sri K.C. Asthik Hebbar; Seva Vahini Trust President Sri B.K. Ganesh Rao; Principal (PU College & High School) Sri Pradeep K.R. (8762564754); Primary School Headmistress Smt. Asha T.V.',
+      links: [{ label: 'Leadership & Faculty', url: `/${lang}/faculty` }],
+    };
+  }
+
+  // 11. Daily Timings, Morning Prayer & Sharada Prasada Free Mid-Day Meals
+  if (/(timing|schedule|prayer|mid-?day|lunch|meal|prasada|sharada|ಸಮಯ|ಪ್ರಾರ್ಥನೆ|ಭೋಜನ|ಶಾರದಾ\s*ಪ್ರಸಾದ)/i.test(q)) {
+    return {
+      intent: 'timings_meals',
+      answer:
+        lang === 'kn'
+          ? 'ಶಾಲೆಯು ಪ್ರತಿದಿನ ಬೆಳಿಗ್ಗೆ 9:30 ಕ್ಕೆ 30 ನಿಮಿಷಗಳ ಸಾಮೂಹಿಕ ಪ್ರಾರ್ಥನೆಯೊಂದಿಗೆ (ಸರಸ್ವತಿ ವಂದನೆ, ಯೋಗ, ಪ್ರಾಣಾಯಾಮ, ಭಗವದ್ಗೀತೆ, ಚಿಂತನೆ) ಆರಂಭವಾಗಿ 8 ಅವಧಿಗಳ ತರಗತಿಗಳನ್ನು ನಡೆಸುತ್ತದೆ. ಶ್ರೀ ಶಾರದಾ ಪೀಠ, ಶೃಂಗೇರಿ ಶ್ರೀಮಠದ ವತಿಯಿಂದ 20+ ವರ್ಷಗಳಿಂದ ಉಚಿತ "ಶಾರದಾ ಪ್ರಸಾದ" ಮಧ್ಯಾಹ್ನದ ಭೋಜನ ನೀಡಲಾಗುತ್ತಿದೆ.'
+          : 'School begins daily at 9:30 AM with a 30-minute morning prayer assembly (Saraswati Vandana, Yoga, Pranayama, Bhagavad Gita, Chintana) followed by 8 periods. For 20+ years, free nutritious "Sharada Prasada" mid-day meals have been provided by Sri Sharada Peetham (Sringeri Sri Matha).',
+      links: [{ label: 'Campus Life', url: `/${lang}/campus-life` }],
+    };
+  }
+
+  // 12. Silver Jubilee (Rajatha Jnana Sambhrama 2026) & Belli Bhavana
+  if (/(silver\s*jubilee|belli\s*bhavana|rajatha|25th|ರಜತ|ಬೆಳ್ಳಿ\s*ಭವನ|ಸಂಭ್ರಮ)/i.test(q)) {
+    return {
+      intent: 'silver_jubilee',
+      answer:
+        lang === 'kn'
+          ? 'ಜ್ಞಾನವಾಹಿನೀ ಸಂಸ್ಥೆಯು 25 ವರ್ಷಗಳ "ರಜತ ಜ್ಞಾನ ಸಂಭ್ರಮ (2002–2026)" ಆಚರಿಸುತ್ತಿದೆ. ₹2.30 ಕೋಟಿ ವೆಚ್ಚದ ನೂತನ "ಬೆಳ್ಳಿ ಭವನ" ಕಟ್ಟಡವನ್ನು ಡಿಸೆಂಬರ್ 5, 2026 ರಂದು ಶೃಂಗೇರಿ ಶ್ರೀಮಠದ ಆಡಳಿತಾಧಿಕಾರಿ ಶ್ರೀ ಪಿ.ಎ. ಮುರಳಿ ಅವರು ಲೋಕಾರ್ಪಣೆಗೊಳಿಸಿದರು. ಡಿಸೆಂಬರ್ 8 ರಂದು ಸ್ಮರಣ ಸಂಚಿಕೆ ಬಿಡುಗಡೆ ಹಾಗೂ ಡಿಸೆಂಬರ್ 9 ರಂದು ಸಮಾರೋಪ ಸಮಾರಂಭ ನಡೆಯಲಿದೆ.'
+          : 'Jnanavahini Institutions is celebrating its Silver Jubilee — "Rajatha Jnana Sambhrama (2002–2026)". The new ₹2.30 Crore "Belli Bhavana" building was inaugurated on December 5, 2026 by Sri P.A. Murali (Administrator, Sri Sharada Peetham, Sringeri), followed by the Souvenir Release on Dec 8 and Valedictory Ceremony on Dec 9, 2026.',
+      links: [
+        { label: 'Silver Jubilee Schedule', url: `/${lang}/events` },
+        { label: 'Support ₹5 Cr Appeal', url: `/${lang}/donate` },
+      ],
+    };
+  }
+
+  // 13. Facilities, Labs & Prathibha Pradarshini
+  if (/(prathibha|computer\s*lab|science\s*lab|digilab|smart\s*class|library|facility|facilities|ಪ್ರತಿಭಾ|ಕಂಪ್ಯೂಟರ್|ಪ್ರಯೋಗಾಲಯ)/i.test(q)) {
+    return {
+      intent: 'facilities',
+      answer:
+        lang === 'kn'
+          ? 'ಸಂಸ್ಥೆಯಲ್ಲಿ 30 ಕಂಪ್ಯೂಟರ್‌ಗಳ ಲ್ಯಾಬ್, ವಿಜ್ಞಾನ ಪ್ರಯೋಗಾಲಯಗಳು, ಡಿಜಿಲ್ಯಾಬ್/ಸ್ಮಾರ್ಟ್ ಕ್ಲಾಸ್, ಗ್ರಂಥಾಲಯ, ಪ್ರಾರ್ಥನಾ ಮಂದಿರ, ವಿಶಾಲ ಆಟದ ಮೈದಾನ, ಶಾಲಾ ವಾಹನ ಸೌಲಭ್ಯ ಹಾಗೂ ಪ್ರತಿ ವಾರ ವಿದ್ಯಾರ್ಥಿಗಳ ವೇದಿಕೆ ಆತ್ಮವಿಶ್ವಾಸಕ್ಕಾಗಿ "ಪ್ರತಿಭಾ ಪ್ರದರ್ಶಿನಿ" (ಬುಧವಾರ ಪ್ರೌಢಶಾಲೆ, ಗುರುವಾರ ಪ್ರಾಥಮಿಕ) ಕಾರ್ಯಕ್ರಮ ನಡೆಯುತ್ತದೆ.'
+          : 'Campus facilities include a 30-computer lab, well-equipped Science Labs, DigiLab/Smart Classrooms, Library, Prayer Hall, large Playground, safe rural transport, and weekly "Prathibha Pradarshini" stage-confidence sessions (Wednesdays High School, Thursdays Primary, with parents as judges).',
+      links: [{ label: 'Campus Life & Facilities', url: `/${lang}/campus-life` }],
     };
   }
 
