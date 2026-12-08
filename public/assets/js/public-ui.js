@@ -183,15 +183,15 @@
       var recEn = '';
       var recKn = '';
       if (goal === 'neet') {
-        lastWing = 'puc';
+        lastWing = 'puc-science';
         recEn = 'Recommended: PUC Science — PCMB with integrated Day-1 NEET & KCET coaching.';
         recKn = 'ಶಿಫಾರಸು: ಪಿಯುಸಿ ವಿಜ್ಞಾನ — PCMB ಮತ್ತು ಮೊದಲ ದಿನದಿಂದಲೇ NEET ಹಾಗೂ KCET ತರಬೇತಿ.';
       } else if (goal === 'jee') {
-        lastWing = 'puc';
+        lastWing = 'puc-science';
         recEn = 'Recommended: PUC Science — PCMC with integrated JEE, KCET & 30-Computer Lab access.';
         recKn = 'ಶಿಫಾರಸು: ಪಿಯುಸಿ ವಿಜ್ಞಾನ — PCMC ಮತ್ತು JEE, KCET ಹಾಗೂ 30-ಕಂಪ್ಯೂಟರ್ ಲ್ಯಾಬ್ ಸೌಲಭ್ಯ.';
       } else if (goal === 'commerce') {
-        lastWing = 'puc';
+        lastWing = 'puc-commerce';
         recEn = 'Recommended: PUC Commerce — EBCA with integrated CA/CS Foundation & Banking Exam coaching.';
         recKn = 'ಶಿಫಾರಸು: ಪಿಯುಸಿ ವಾಣಿಜ್ಯ — EBCA ಮತ್ತು CA/CS ಫೌಂಡೇಶನ್ ಹಾಗೂ ಬ್ಯಾಂಕಿಂಗ್ ತರಬೇತಿ.';
       } else if (goal === 'school') {
@@ -515,4 +515,85 @@
       if (e.target === photoModal) closePhotoModal();
     });
   }
+
+  // =========================================================================
+  // 10. Legacy v1 Hash-URL Redirector (#/about -> /en/about, etc.)
+  // =========================================================================
+  (function initLegacyHashRedirect() {
+    var h = window.location.hash || '';
+    if (!h.startsWith('#/')) return;
+    var slug = h.slice(2).replace(/^\/+|\/+$/g, '').toLowerCase();
+    var map = {
+      '': '/',
+      home: '/',
+      about: '/about',
+      institutions: '/wings',
+      wings: '/wings',
+      academics: '/wings',
+      'campus-life': '/campus-life',
+      gallery: '/campus-life',
+      admissions: '/admissions',
+      alumni: '/alumni',
+      donate: '/donate',
+      contact: '/contact',
+      notices: '/notices',
+      events: '/events',
+      results: '/results',
+      faculty: '/faculty',
+      downloads: '/downloads',
+    };
+    if (Object.prototype.hasOwnProperty.call(map, slug)) {
+      var langPrefix = window.location.pathname.startsWith('/kn') ? '/kn' : '/en';
+      var dest = langPrefix + map[slug];
+      if (window.location.pathname !== dest) {
+        window.location.replace(dest);
+      }
+    }
+  })();
+
+  // =========================================================================
+  // 11. Conditional PU Hostel Field on Admissions Form
+  // =========================================================================
+  (function initConditionalHostel() {
+    var wingEl = document.getElementById('wing_slug');
+    var wrapEl = document.getElementById('hostel-field-wrap');
+    var hostelEl = document.getElementById('hostel_needed');
+    if (!wingEl || !wrapEl) return;
+    function syncHostel() {
+      var val = (wingEl.value || '').toLowerCase();
+      var isPuc = val === 'puc' || val.indexOf('puc-') === 0;
+      wrapEl.classList.toggle('hidden', !isPuc);
+      if (!isPuc && hostelEl) hostelEl.value = 'No';
+    }
+    wingEl.addEventListener('change', syncHostel);
+    syncHostel();
+    // Re-sync after Stream Finder prefill click
+    var sfBtn = document.getElementById('sf-prefill-btn');
+    if (sfBtn) {
+      sfBtn.addEventListener('click', function () {
+        setTimeout(syncHostel, 20);
+      });
+    }
+  })();
+
+  // =========================================================================
+  // 12. Privacy-First Click-to-Load Google Maps Facade
+  // =========================================================================
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-load-map]');
+    if (!btn) return;
+    var embedUrl = btn.getAttribute('data-load-map');
+    var box = document.getElementById('campus-map-container');
+    if (!embedUrl || !box) return;
+    var iframe = document.createElement('iframe');
+    iframe.title = 'Jnanavahini / Nachiketha Campus Map — Koppa';
+    iframe.src = embedUrl;
+    iframe.className = 'w-full h-full border-0';
+    iframe.loading = 'lazy';
+    iframe.referrerPolicy = 'no-referrer-when-downgrade';
+    box.innerHTML = '';
+    box.className = 'lg:col-span-7 bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm h-[360px]';
+    box.appendChild(iframe);
+  });
+
 })();

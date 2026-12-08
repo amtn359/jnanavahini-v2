@@ -285,7 +285,11 @@ adminCrmRoutes.get('/alumni', requirePermission('crm:read'), async (c) => {
                   </div>
                   <form method="post" action={`/admin/alumni/committee/${m.id}/delete`} class="m-0 shrink-0">
                     <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                    <button type="submit" class="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold cursor-pointer">
+                    <button
+                      type="submit"
+                      data-confirm="Remove this Poorvachatra Parishat committee member?"
+                      class="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold cursor-pointer"
+                    >
                       Remove
                     </button>
                   </form>

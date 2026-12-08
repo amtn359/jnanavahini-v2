@@ -997,6 +997,11 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
                   <div class="min-w-0">
                     <div class="text-sm font-bold text-slate-900">
                       {p.en_name} <span class="text-xs font-normal text-slate-400">#{p.sort_order}</span>
+                      {!p.kn_name ? (
+                        <span class="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold align-middle">
+                          ⚠ KN missing
+                        </span>
+                      ) : null}
                     </div>
                     <div class="text-xs text-slate-500">
                       <span class="capitalize font-medium text-forest-800">{p.category}</span> · {p.en_desig}
@@ -1199,6 +1204,11 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                       {isPast ? 'PAST' : 'UPCOMING'}
                     </span>
                     <span class="text-sm font-bold text-slate-900">{dateStr} — {ev.en_title}</span>
+                    {!ev.kn_title ? (
+                      <span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                        ⚠ KN missing
+                      </span>
+                    ) : null}
                   </div>
                   <div class="text-xs text-slate-500 mt-0.5">{ev.location} · {startTimeStr}{ev.ends_at ? `–${endTimeStr}` : ''} IST</div>
                 </div>

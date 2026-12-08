@@ -891,7 +891,7 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
       titleEn: 'Jnanavahini Pre-University College',
       titleKn: 'ಜ್ಞಾನವಾಹಿನೀ ಪದವಿಪೂರ್ವ ಕಾಲೇಜು',
       descEn: 'Launched Commerce (2024–25, 100% pass in maiden II PUC board batch) and Science (PCMB/PCMC) with ~100 students, 12 lecturers, and integrated NEET, JEE, K-CET & CA/CS coaching.',
-      descKn: 'ಮೇ 2024 ರಲ್ಲಿ ಪಿಯು ಕಾಲೇಜು ಆರಂಭ (ಪ್ರಥಮ ಬ್ಯಾಚ್ 100% ಫಲಿತಾಂಶ); ವಿಜ್ಞಾನ (PCMB/PCMC) ಮತ್ತು ವಾಣಿಜ್ಯ (EBAC) ವಿಭಾಗಗಳು.',
+      descKn: 'ಮೇ 2024 ರಲ್ಲಿ ಪಿಯು ಕಾಲೇಜು ಆರಂಭ (ಪ್ರಥಮ ಬ್ಯಾಚ್ 100% ಫಲಿತಾಂಶ); ವಿಜ್ಞಾನ (PCMB/PCMC) ಮತ್ತು ವಾಣಿಜ್ಯ (EBCA) ವಿಭಾಗಗಳು.',
     },
     {
       year: 'Dec 2026',
@@ -1785,8 +1785,18 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
           </div>
           <div class="grid md:grid-cols-2 gap-4">
             <div>
-              <label class="block text-sm font-medium mb-1" for="phone">Phone Number</label>
-              <input id="phone" name="phone" type="tel" required class="w-full border rounded px-3 py-2" />
+              <label class="block text-sm font-medium mb-1" for="phone">{lang === 'kn' ? 'ಮೊಬೈಲ್ ಸಂಖ್ಯೆ' : 'Phone Number'}</label>
+              <input
+                id="phone"
+                name="phone"
+                type="tel"
+                inputmode="tel"
+                pattern="^(\+91[\-\s]?)?[6-9]\d{9}$"
+                title="Enter a valid 10-digit Indian mobile number (e.g. +91 98765 43210)"
+                placeholder="+91 98765 43210"
+                required
+                class="w-full border rounded px-3 py-2"
+              />
             </div>
             <div>
               <label class="block text-sm font-medium mb-1" for="village">Village / Town</label>
@@ -1795,27 +1805,28 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
           </div>
           <div class="grid md:grid-cols-3 gap-4">
             <div>
-              <label class="block text-sm font-medium mb-1" for="wing_slug">Wing</label>
-              <select id="wing_slug" name="wing_slug" required class="w-full border rounded px-3 py-2">
+              <label class="block text-sm font-medium mb-1" for="wing_slug">{lang === 'kn' ? 'ವಿಭಾಗ (Wing)' : 'Wing'}</label>
+              <select id="wing_slug" name="wing_slug" required class="w-full border rounded px-3 py-2 bg-white">
                 <option value="shishu">{t(lang, 'wing.shishu')}</option>
                 <option value="primary">{t(lang, 'wing.primary')}</option>
                 <option value="highschool">{t(lang, 'wing.highschool')}</option>
-                <option value="puc">{t(lang, 'wing.puc')}</option>
+                <option value="puc-science">{lang === 'kn' ? 'ಪಿಯುಸಿ ವಿಜ್ಞಾನ (PCMB/PCMC + NEET/JEE/KCET)' : 'PUC Science (PCMB/PCMC + NEET/JEE/KCET)'}</option>
+                <option value="puc-commerce">{lang === 'kn' ? 'ಪಿಯುಸಿ ವಾಣಿಜ್ಯ (EBCA + CA/CS)' : 'PUC Commerce (EBCA + CA/CS)'}</option>
                 <option value="navachetana">{t(lang, 'wing.navachetana')}</option>
               </select>
             </div>
             <div>
-              <label class="block text-sm font-medium mb-1" for="bus_needed">School Bus Needed?</label>
-              <select id="bus_needed" name="bus_needed" class="w-full border rounded px-3 py-2">
-                <option value="No">No</option>
-                <option value="Yes">Yes</option>
+              <label class="block text-sm font-medium mb-1" for="bus_needed">{lang === 'kn' ? 'ಶಾಲಾ ಬಸ್ ಬೇಕೇ?' : 'School Bus Needed?'}</label>
+              <select id="bus_needed" name="bus_needed" class="w-full border rounded px-3 py-2 bg-white">
+                <option value="No">{lang === 'kn' ? 'ಬೇಡ (No)' : 'No'}</option>
+                <option value="Yes">{lang === 'kn' ? 'ಬೇಕು (Yes)' : 'Yes'}</option>
               </select>
             </div>
-            <div>
-              <label class="block text-sm font-medium mb-1" for="hostel_needed">PU Hostel Needed?</label>
-              <select id="hostel_needed" name="hostel_needed" class="w-full border rounded px-3 py-2">
-                <option value="No">No</option>
-                <option value="Yes">Yes</option>
+            <div id="hostel-field-wrap" class="hidden">
+              <label class="block text-sm font-medium mb-1" for="hostel_needed">{lang === 'kn' ? 'ಪಿಯು ಹಾಸ್ಟೆಲ್ ಬೇಕೇ?' : 'PU Hostel Needed?'}</label>
+              <select id="hostel_needed" name="hostel_needed" class="w-full border rounded px-3 py-2 bg-white">
+                <option value="No">{lang === 'kn' ? 'ಬೇಡ (No)' : 'No'}</option>
+                <option value="Yes">{lang === 'kn' ? 'ಬೇಕು (Yes)' : 'Yes'}</option>
               </select>
             </div>
           </div>
@@ -1857,6 +1868,50 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
           />
         </figure>
       </div>
+
+      {/* Admission Process & Documents Checklist */}
+      <section class="mt-10 grid md:grid-cols-2 gap-6">
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-3">
+          <p class="text-[11px] font-bold uppercase tracking-widest text-saffron-700">
+            {lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ ಪ್ರಕ್ರಿಯೆ' : 'HOW ADMISSION WORKS'}
+          </p>
+          <h2 class="font-heading text-xl font-bold text-forest-900">
+            {lang === 'kn' ? '3 ಸರಳ ಹಂತಗಳಲ್ಲಿ ಪ್ರವೇಶಾತಿ' : '3 Simple Steps to Enrol'}
+          </h2>
+          <ol class="list-decimal list-inside space-y-2 text-sm text-slate-700 leading-relaxed">
+            <li>
+              {lang === 'kn'
+                ? 'ಮೇಲಿನ ಆನ್‌ಲೈನ್ ವಿಚಾರಣೆ ಅರ್ಜಿಯನ್ನು ಸಲ್ಲಿಸಿ ಅಥವಾ ಪ್ರವೇಶಾತಿ ಸಹಾಯವಾಣಿಗೆ ಕರೆ ಮಾಡಿ (+91 87625 64754).'
+                : 'Submit the online enquiry form above or call our Admissions Desk (+91 87625 64754).'}
+            </li>
+            <li>
+              {lang === 'kn'
+                ? 'ಕೊಪ್ಪದ ಕಾಳಿದಾಸ ರಸ್ತೆಯಲ್ಲಿರುವ ಕ್ಯಾಂಪಸ್‌ಗೆ ಪೋಷಕರು ಮತ್ತು ವಿದ್ಯಾರ್ಥಿಯೊಂದಿಗೆ ಭೇಟಿ ನೀಡಿ.'
+                : 'Visit our Kalidasa Road campus in Koppa with parent/guardian for a campus tour & stream counselling.'}
+            </li>
+            <li>
+              {lang === 'kn'
+                ? 'ಅಗತ್ಯ ದಾಖಲೆಗಳನ್ನು ಸಲ್ಲಿಸಿ ಪ್ರವೇಶಾತಿಯನ್ನು ದೃಢಪಡಿಸಿಕೊಳ್ಳಿ (SSLC 95%+ ಅಂಕಗಳಿಗೆ ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಲಭ್ಯ).'
+                : 'Verify documents and confirm seat allotment (Merit fee concession available for 95%+ SSLC scorers).'}
+            </li>
+          </ol>
+        </div>
+
+        <div class="bg-emerald-50/60 rounded-2xl p-6 border border-emerald-200/80 shadow-sm space-y-3">
+          <p class="text-[11px] font-bold uppercase tracking-widest text-forest-800">
+            {lang === 'kn' ? 'ಅಗತ್ಯ ದಾಖಲೆಗಳು' : 'DOCUMENTS CHECKLIST'}
+          </p>
+          <h2 class="font-heading text-xl font-bold text-forest-900">
+            {lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ಭೇಟಿಯ ಸಮಯದಲ್ಲಿ ತರಬೇಕಾದ ದಾಖಲೆಗಳು' : 'Documents to Bring During Campus Visit'}
+          </h2>
+          <ul class="space-y-2 text-sm text-slate-700">
+            <li>✓ {lang === 'kn' ? 'ಜನನ ಪ್ರಮಾಣಪತ್ರ (Birth Certificate) ಮತ್ತು ಹಿಂದಿನ ಶಾಲೆಯ ವರ್ಗಾವಣೆ ಪತ್ರ (TC)' : 'Birth Certificate & Transfer Certificate (TC) from previous school'}</li>
+            <li>✓ {lang === 'kn' ? 'SSLC / ಹಿಂದಿನ ತರಗತಿಯ ಅಂಕಪಟ್ಟಿ ಪ್ರತಿ (PUC ಪ್ರವೇಶಕ್ಕೆ)' : 'SSLC / Previous Class Marks Card copy (for Primary, High School & PUC)'}</li>
+            <li>✓ {lang === 'kn' ? 'ವಿದ್ಯಾರ್ಥಿ ಮತ್ತು ಪೋಷಕರ ಆಧಾರ್ ಕಾರ್ಡ್ ಪ್ರತಿ + 4 ಪಾಸ್‌ಪೋರ್ಟ್ ಫೋಟೋಗಳು' : 'Student & Parent Aadhaar copy + 4 recent passport-size photographs'}</li>
+            <li>✓ {lang === 'kn' ? 'ಜಾತಿ ಮತ್ತು ಆದಾಯ ಪ್ರಮಾಣಪತ್ರ (ಅನ್ವಯಿಸಿದರೆ / ವಿದ್ಯಾರ್ಥಿವೇತನಕ್ಕೆ)' : 'Caste & Income Certificate (if applicable, for government scholarships)'}</li>
+          </ul>
+        </div>
+      </section>
     </PublicLayout>,
   );
 });
@@ -2313,7 +2368,7 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
     ? (
         await db
           .prepare(
-            `SELECT e.starts_at, e.location, ei.title, ei.description
+            `SELECT e.id, e.starts_at, e.location, ei.title, ei.description
              FROM events e
              JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
              WHERE e.status = 'published'
@@ -2353,12 +2408,20 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
               {upcoming.length > 0 ? (
                 <div class="space-y-4">
                   {upcoming.map((ev) => (
-                    <article class="bg-white p-5 rounded-2xl border-l-4 border-l-emerald-600 border border-slate-200 shadow-sm">
-                      <h3 class="text-lg font-bold text-forest-900">{ev.title}</h3>
-                      <p class="text-xs text-saffron-700 font-semibold mt-1">
-                        {formatEventDate(ev.starts_at, lang)} · {ev.location}
-                      </p>
-                      <p class="text-sm text-slate-700 mt-2">{ev.description}</p>
+                    <article class="bg-white p-5 rounded-2xl border-l-4 border-l-emerald-600 border border-slate-200 shadow-sm flex flex-wrap items-start justify-between gap-4">
+                      <div class="min-w-0 flex-1">
+                        <h3 class="text-lg font-bold text-forest-900">{ev.title}</h3>
+                        <p class="text-xs text-saffron-700 font-semibold mt-1">
+                          {formatEventDate(ev.starts_at, lang)} · {ev.location}
+                        </p>
+                        <p class="text-sm text-slate-700 mt-2">{ev.description}</p>
+                      </div>
+                      <a
+                        href={`/${lang}/calendar.ics?id=${encodeURIComponent(ev.id ?? '')}`}
+                        class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-forest-900 text-xs font-bold transition-colors"
+                      >
+                        📅 {lang === 'kn' ? 'ಕ್ಯಾಲೆಂಡರ್‌ಗೆ ಸೇರಿಸಿ' : 'Add to Calendar'}
+                      </a>
                     </article>
                   ))}
                 </div>
@@ -2372,14 +2435,17 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
             </section>
 
             {past.length > 0 && (
-              <section class="space-y-4">
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full bg-slate-400" />
-                  <h2 class="font-heading text-2xl font-bold text-slate-700">
-                    {lang === 'kn' ? 'ಇತ್ತೀಚಿನ ಪೂರ್ಣಗೊಂಡ ಕಾರ್ಯಕ್ರಮಗಳು (ದಾಖಲೆ)' : 'Recent & Completed Highlights'}
-                  </h2>
-                </div>
-                <div class="grid md:grid-cols-2 gap-4">
+              <details class="space-y-4 group" open={upcoming.length === 0}>
+                <summary class="cursor-pointer list-none flex items-center justify-between gap-3 bg-slate-100 hover:bg-slate-200/70 px-5 py-3.5 rounded-2xl border border-slate-200 transition-colors">
+                  <div class="flex items-center gap-2.5">
+                    <span class="w-2.5 h-2.5 rounded-full bg-slate-400" />
+                    <h2 class="font-heading text-lg sm:text-xl font-bold text-slate-700">
+                      {lang === 'kn' ? `ಇತ್ತೀಚಿನ ಪೂರ್ಣಗೊಂಡ ಕಾರ್ಯಕ್ರಮಗಳು (${past.length})` : `Show Past & Completed Events (${past.length})`}
+                    </h2>
+                  </div>
+                  <span class="text-xs font-bold text-forest-800">{lang === 'kn' ? 'ವೀಕ್ಷಿಸಿ / ಮರೆಮಾಡಿ ▾' : 'Toggle ▾'}</span>
+                </summary>
+                <div class="grid md:grid-cols-2 gap-4 pt-2">
                   {past.map((ev) => (
                     <article class="bg-slate-50/90 p-5 rounded-2xl border border-slate-200/90">
                       <span class="inline-block text-[10px] font-bold uppercase tracking-wider bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full mb-1.5">
@@ -2393,7 +2459,7 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
                     </article>
                   ))}
                 </div>
-              </section>
+              </details>
             )}
           </div>
         );
@@ -2423,19 +2489,32 @@ function addTwoHoursIcs(iso: string | undefined): string {
 
 publicRoutes.get('/:lang{(en|kn)}/calendar.ics', async (c) => {
   const lang = parseLang(c.req.param('lang'));
+  const eventId = (c.req.query('id') ?? '').trim();
   const db = c.env?.DB;
   const rows = db
-    ? (
-        await db
-          .prepare(
-            `SELECT e.id, e.starts_at, e.ends_at, e.location, ei.title
-             FROM events e
-             JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-             WHERE e.status = 'published'`,
-          )
-          .bind(lang)
-          .all<Record<string, string>>()
-      ).results ?? []
+    ? eventId
+      ? (
+          await db
+            .prepare(
+              `SELECT e.id, e.starts_at, e.ends_at, e.location, ei.title
+               FROM events e
+               JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               WHERE e.status = 'published' AND e.id = ?`,
+            )
+            .bind(lang, eventId)
+            .all<Record<string, string>>()
+        ).results ?? []
+      : (
+          await db
+            .prepare(
+              `SELECT e.id, e.starts_at, e.ends_at, e.location, ei.title
+               FROM events e
+               JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               WHERE e.status = 'published'`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? []
     : [];
 
   const vevents = rows.map((r) => {
@@ -2727,7 +2806,7 @@ publicRoutes.get('/:lang{(en|kn)}/downloads', (c) => {
       <div class="grid sm:grid-cols-3 gap-4">
         <a href="/assets/images/puc_admission_en.jpg" class="bg-white p-5 rounded-xl border border-slate-200 hover:border-forest-600 shadow-sm block">
           <div class="font-bold text-forest-900">PU College Admissions Brochure (EN)</div>
-          <p class="text-xs text-slate-600 mt-1">PCMB, PCMC, EBAC &amp; Integrated Coaching</p>
+          <p class="text-xs text-slate-600 mt-1">PCMB, PCMC, EBCA &amp; Integrated Coaching</p>
         </a>
         <a href="/assets/images/puc_admission_kn.jpg" class="bg-white p-5 rounded-xl border border-slate-200 hover:border-forest-600 shadow-sm block">
           <div class="font-bold text-forest-900">ಪಿಯು ಕಾಲೇಜು ಪ್ರವೇಶಾತಿ ಕೈಪಿಡಿ (KN)</div>
@@ -2800,14 +2879,44 @@ publicRoutes.get('/:lang{(en|kn)}/contact', (c) => {
             </a>
           </div>
 
-          <div class="lg:col-span-7 bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm h-[360px]">
-            <iframe
-              title="Jnanavahini / Nachiketha Campus Map — Koppa"
-              src={GMAPS_EMBED_URL}
-              class="w-full h-full border-0"
+          <div
+            id="campus-map-container"
+            class="lg:col-span-7 bg-forest-900/95 rounded-2xl overflow-hidden border border-slate-200 shadow-sm h-[360px] relative flex flex-col items-center justify-center text-center p-6 text-white"
+          >
+            <img
+              src="/assets/images/campus_hero.jpg"
+              alt="Jnanavahini Campus, Koppa"
               loading="lazy"
-              referrerpolicy="no-referrer-when-downgrade"
+              class="absolute inset-0 w-full h-full object-cover opacity-25"
             />
+            <div class="relative z-10 max-w-md space-y-3">
+              <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-saffron-500/20 border border-saffron-400/40 text-saffron-400 text-[11px] font-bold uppercase tracking-wider">
+                {lang === 'kn' ? 'ಗೌಪ್ಯತೆ ಸ್ನೇಹಿ ನಕ್ಷೆ' : 'Privacy-First Campus Map'}
+              </div>
+              <h2 class="font-heading text-xl font-bold">Jnanavahini &amp; Nachiketha Campus, Koppa</h2>
+              <p class="text-xs text-forest-100 leading-relaxed">
+                {lang === 'kn'
+                  ? 'ಗೂಗಲ್ ಮ್ಯಾಪ್ಸ್ ಲೋಡ್ ಮಾಡಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ (ನೀವು ಒತ್ತುವವರೆಗೆ ಯಾವುದೇ ಥರ್ಡ್-ಪಾರ್ಟಿ ಕುಕೀ ಲೋಡ್ ಆಗುವುದಿಲ್ಲ).'
+                  : 'Click below to load the interactive Google Map (no third-party cookies are loaded until you click).'}
+              </p>
+              <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
+                <button
+                  type="button"
+                  data-load-map={GMAPS_EMBED_URL}
+                  class="px-5 py-2.5 rounded-xl bg-saffron-500 hover:bg-saffron-400 text-forest-950 text-xs font-extrabold cursor-pointer shadow-sm"
+                >
+                  {lang === 'kn' ? 'ಸಂವಾದಾತ್ಮಕ ನಕ್ಷೆ ಲೋಡ್ ಮಾಡಿ' : 'Load Interactive Google Map'}
+                </button>
+                <a
+                  href={GMAPS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/25"
+                >
+                  {lang === 'kn' ? 'ಹೊಸ ಟ್ಯಾಬ್‌ನಲ್ಲಿ ತೆರೆಯಿರಿ ↗' : 'Open in Google Maps ↗'}
+                </a>
+              </div>
+            </div>
           </div>
         </div>
 

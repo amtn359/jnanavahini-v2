@@ -9,7 +9,7 @@ export const AdmissionEnquirySchema = z.object({
   parent_name: z.string().trim().min(2).max(120),
   phone: z.string().trim().regex(/^[0-9+\-\s]{10,15}$/, 'Enter a valid 10-digit phone number'),
   email: z.string().trim().email().optional().or(z.literal('')),
-  wing_slug: z.enum(['shishu', 'primary', 'highschool', 'puc', 'navachetana']),
+  wing_slug: z.enum(['shishu', 'shishu-mandira', 'primary', 'highschool', 'high-school', 'puc', 'puc-science', 'puc-commerce', 'navachetana']),
   village: z.string().trim().min(2).max(120),
   bus_needed: z.enum(['Yes', 'No']).default('No'),
   hostel_needed: z.enum(['Yes', 'No']).default('No'),

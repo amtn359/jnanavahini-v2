@@ -11,7 +11,18 @@ interface PublicLayoutProps extends PropsWithChildren {
 }
 
 export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = false, children }) => {
-  const { lang, title, description, pathWithoutLang, siteUrl } = meta;
+  const { lang, title, pathWithoutLang, siteUrl } = meta;
+  const defaultDesc =
+    lang === 'kn'
+      ? 'ಜ್ಞಾನವಾಹಿನಿ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆಗಳು, ಕೊಪ್ಪ — ಸೇವಾ ವಾಹಿನಿ ಟ್ರಸ್ಟ್ (ರಿ.) ಅಡಿಯಲ್ಲಿ ಶಿಶು ಮಂದಿರದಿಂದ ಪಿಯುಸಿವರೆಗೆ ಮೌಲ್ಯಾಧಾರಿತ ಶಿಕ್ಷಣ ಮತ್ತು ಉಚಿತ ನವಚೇತನ ವಿಶೇಷ ಶಾಲೆ.'
+      : 'Jnanavahini Institutions, Koppa (Seva Vahini Trust R.) — Vidya Bharati value-based education from Pre-KG to PUC with 12-year 100% SSLC, 100% II PUC & free Navachetana Special School.';
+  const description = (meta.description || '').trim().length >= 55 ? meta.description.trim() : defaultDesc;
+  const ogTitle =
+    pathWithoutLang === '/' || pathWithoutLang === ''
+      ? lang === 'kn'
+        ? 'ಜ್ಞಾನವಾಹಿನಿ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆಗಳು, ಕೊಪ್ಪ | ಶಿಶು ಮಂದಿರದಿಂದ ಪಿಯುಸಿ · ಸೇವಾ ವಾಹಿನಿ ಟ್ರಸ್ಟ್ (ರಿ.)'
+        : 'Jnanavahini Institutions, Koppa | Pre-KG to PUC, Seva Vahini Trust (R.)'
+      : `${title} | ${t(lang, 'site.name')}`;
   const altLang = lang === 'en' ? 'kn' : 'en';
   const cleanPath = pathWithoutLang.startsWith('/') ? pathWithoutLang : `/${pathWithoutLang}`;
   const canonicalUrl = `${siteUrl}/${lang}${cleanPath === '/' ? '/' : cleanPath}`;
@@ -50,7 +61,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         />
         <meta property="og:type" content="website" />
         <meta property="og:site_name" content={t(lang, 'site.name')} />
-        <meta property="og:title" content={title} />
+        <meta property="og:title" content={ogTitle} />
         <meta property="og:description" content={description} />
         <meta property="og:url" content={canonicalUrl} />
         <meta property="og:image" content={ogImg} />

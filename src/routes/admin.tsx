@@ -39,6 +39,18 @@ function formatBytes(bytes: number): string {
 // ---------------------------------------------------------------------------
 // Login / Logout
 // ---------------------------------------------------------------------------
+function formatIstTimestamp(iso: string | null | undefined): string {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso.replace(' ', 'T')}Z`);
+    if (Number.isNaN(d.getTime())) return iso.replace('T', ' ').slice(0, 16);
+    const ist = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
+    return `${ist.toISOString().replace('T', ' ').slice(0, 16)} IST`;
+  } catch {
+    return (iso || '').replace('T', ' ').slice(0, 16);
+  }
+}
+
 adminRoutes.get('/login', (c) => {
   const session = c.get('session');
   if (session) return c.redirect('/admin', 302);
@@ -306,7 +318,7 @@ adminRoutes.get('/', async (c) => {
                     </span>
                   )}
                 </div>
-                <span class="text-[11px] text-slate-400 shrink-0">{(row.created_at || '').replace('T', ' ').slice(0, 16)} UTC</span>
+                <span class="text-[11px] text-slate-500 shrink-0">{formatIstTimestamp(row.created_at)}</span>
               </div>
             ))
           )}
@@ -458,7 +470,13 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
               <div class="min-w-0">
                 <div class="font-semibold text-sm text-slate-900">
                   {n.en_title || '(Untitled)'}
-                  {n.kn_title ? <span class="text-slate-500 font-normal"> / {n.kn_title}</span> : null}
+                  {n.kn_title ? (
+                    <span class="text-slate-500 font-normal"> / {n.kn_title}</span>
+                  ) : (
+                    <span class="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold align-middle">
+                      ⚠ KN missing
+                    </span>
+                  )}
                 </div>
                 <div class="text-xs text-slate-500 mt-0.5">
                   <span class="uppercase font-semibold text-forest-800">{n.type}</span> · {n.status} · {(n.created_at || '').slice(0, 10)}
@@ -947,7 +965,11 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
                     </div>
                     {item.caption_kn ? (
                       <div class="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{String(item.caption_kn)}</div>
-                    ) : null}
+                    ) : (
+                      <span class="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                        ⚠ KN caption missing
+                      </span>
+                    )}
                     <div class="text-[10px] text-slate-400 mt-1">
                       {String(item.album_title || 'General')} · {String(item.academic_year || '2026-27')}
                     </div>
@@ -1192,31 +1214,153 @@ adminRoutes.get('/media/export.json', requirePermission('content:draft'), async 
 // ---------------------------------------------------------------------------
 // 4. Poster Studio
 // ---------------------------------------------------------------------------
-adminRoutes.get('/poster-studio', requirePermission('content:draft'), (c) => {
+adminRoutes.get('/poster-studio', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
+  let r2Photos: Array<{ id: string; key: string; caption: string }> = [];
+  try {
+    const res = await c.env.DB.prepare(
+      `SELECT id, legacy_r2_key, caption_en FROM media
+       WHERE kind = 'image' AND legacy_r2_key IS NOT NULL AND consent_status IN ('not_required', 'obtained')
+       ORDER BY created_at DESC LIMIT 12`,
+    ).all<{ id: string; legacy_r2_key: string; caption_en: string }>();
+    r2Photos = (res.results ?? [])
+      .filter((r) => Boolean(r.legacy_r2_key))
+      .map((r) => ({
+        id: r.id,
+        key: r.legacy_r2_key,
+        caption: (r.caption_en || 'Gallery Photo').slice(0, 48),
+      }));
+  } catch {
+    // Optional in local tests
+  }
+
   return c.html(
     <AdminLayout title="Poster Studio" session={session} activeNav="poster">
-      <h1 class="font-heading text-2xl font-bold text-forest-900 mb-2">Bilingual Poster Studio</h1>
-      <p class="text-xs text-slate-600 mb-5">
-        Generate branded 1080×1080 WhatsApp &amp; Instagram posters in English or Kannada directly in your browser.
-      </p>
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        <div class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3">
-          <input id="ps-title" type="text" value="Admissions Open 2026–27" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
-          <input id="ps-subtitle" type="text" value="Pre-KG to PUC · Koppa" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
-          <textarea id="ps-body" rows={3} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm">
-            12-Year 100% SSLC Result · 100% II PUC Result · Science (PCMB/PCMC) &amp; Commerce (EBCA)
-          </textarea>
-          <button
-            id="ps-download"
-            type="button"
-            class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer"
-          >
-            Download PNG Poster
-          </button>
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 class="font-heading text-2xl font-bold text-forest-900">Bilingual Poster Studio 2.0</h1>
+          <p class="text-xs text-slate-600 mt-0.5">
+            Design share-ready WhatsApp &amp; Instagram posters with real campus photos, school crest lockup, highlight cards, and 1-click AI Kannada translation.
+          </p>
         </div>
-        <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50 flex justify-center">
-          <canvas id="ps-canvas" width={540} height={540} class="w-full max-w-md rounded-xl shadow" />
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="ps-preset" class="border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold bg-white text-forest-900">
+            <option value="">Load Quick Preset…</option>
+            <option value="admissions_en">Admissions 2026–27 (English)</option>
+            <option value="admissions_kn">ಪ್ರವೇಶಾತಿ 2026–27 (ಕನ್ನಡ)</option>
+            <option value="silver_jubilee">Silver Jubilee / Event Invitation</option>
+            <option value="results_pride">100% SSLC &amp; II PUC Results Pride</option>
+            <option value="navachetana">Navachetana Free Special Education</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-5 p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 shadow-sm">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="ps-template" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Design Template</label>
+              <select id="ps-template" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium bg-white">
+                <option value="admissions">Photo Hero (Admissions / Campaign)</option>
+                <option value="event">Ceremonial Invitation (Events)</option>
+                <option value="achievement">Gold Sunburst (Results / Awards)</option>
+                <option value="notice">Clean Ivory Card (WhatsApp Circular)</option>
+              </select>
+            </div>
+            <div>
+              <label for="ps-format" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Format Size</label>
+              <select id="ps-format" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium bg-white">
+                <option value="square">Instagram / WhatsApp (1080×1080)</option>
+                <option value="story">Status / Story (1080×1920)</option>
+                <option value="landscape">Banner / Facebook (1200×630)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="ps-photo" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Background Photo</label>
+              <select id="ps-photo" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+                <option value="/assets/images/campus_hero.jpg" selected>Campus Building (Default)</option>
+                <option value="/assets/images/puc_campus_banner.jpg">PU College Campus</option>
+                <option value="/assets/images/silver_jubilee_banner.jpg">Silver Jubilee Celebration</option>
+                <option value="/assets/images/navachetana_group.jpg">Navachetana Special School</option>
+                <option value="">None (Pure Forest Gradient)</option>
+                {r2Photos.map((ph) => (
+                  <option value={`/media/${ph.key}`}>Gallery: {ph.caption}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label for="ps-photo-upload" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Or Upload Photo</label>
+              <input id="ps-photo-upload" type="file" accept="image/*" class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-forest-900 hover:file:bg-emerald-100" />
+            </div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              <label for="ps-scrim">Photo Overlay Darkness</label>
+              <span id="ps-scrim-val">55%</span>
+            </div>
+            <input id="ps-scrim" type="range" min="20" max="85" value="55" class="w-full accent-forest-800" />
+          </div>
+
+          <div>
+            <label for="ps-subtitle" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Top Badge / Kicker</label>
+            <input id="ps-subtitle" type="text" value="Pre-KG to PUC · Koppa" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+
+          <div>
+            <label for="ps-title" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Main Headline</label>
+            <input id="ps-title" type="text" value="Admissions Open 2026–27" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm font-semibold" />
+          </div>
+
+          <div>
+            <label for="ps-body" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Description</label>
+            <textarea id="ps-body" rows={3} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm">Guided by Vidya Bharati Panchamukhi Shikshana. Integrated NEET, JEE, K-CET &amp; CA/CS coaching in Science (PCMB/PCMC) &amp; Commerce (EBCA).</textarea>
+          </div>
+
+          <div>
+            <label for="ps-highlights" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">3 Highlight Pills (comma-separated)</label>
+            <input id="ps-highlights" type="text" value="12-Yr 100% SSLC, 100% II PUC Pass, Free Mid-Day Meals" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-xs" />
+          </div>
+
+          <div>
+            <label for="ps-cta" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Bottom Call-to-Action Pill</label>
+            <input id="ps-cta" type="text" value="Apply Now · Visit Campus" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-xs" />
+          </div>
+
+          <div class="pt-1 flex flex-wrap gap-2">
+            <button
+              id="ps-download"
+              type="button"
+              class="px-4 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-bold cursor-pointer shadow-sm"
+            >
+              ⬇ Download High-Res PNG
+            </button>
+            <button
+              id="ps-ai-translate"
+              type="button"
+              class="px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+            >
+              ✨ Translate to ಕನ್ನಡ (AI)
+            </button>
+            <button
+              id="ps-copy-caption"
+              type="button"
+              class="px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-forest-900 text-xs font-bold cursor-pointer"
+            >
+              📋 Copy WhatsApp Caption
+            </button>
+          </div>
+          <p id="ps-ai-status" class="hidden text-xs text-forest-800 font-medium" />
+        </div>
+
+        <div class="lg:col-span-7 p-4 sm:p-6 rounded-2xl border border-slate-200 bg-slate-100/80 flex flex-col items-center justify-center">
+          <canvas id="ps-canvas" width={1080} height={1080} class="w-full max-w-lg rounded-2xl shadow-xl border border-slate-200 bg-forest-950" />
+          <p class="text-[11px] text-slate-500 mt-3 text-center">
+            Rendered at full native resolution (1080×1080 / 1080×1920 / 1200×630) directly in your browser — crisp for WhatsApp &amp; Instagram.
+          </p>
         </div>
       </div>
       <script src="/assets/js/poster-studio.js" defer />
