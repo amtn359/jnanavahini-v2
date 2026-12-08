@@ -191,6 +191,7 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
   let livestreamActive = false;
   let homePhotos: Record<string, string>[] = [];
   let homeVideos: Record<string, string>[] = [];
+  let plaquePhotoKey = '';
 
   if (db) {
     try {
@@ -230,6 +231,16 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
             )
             .all<Record<string, string>>()
         ).results ?? [];
+      const plaqueRow = await db
+        .prepare(
+          `SELECT legacy_r2_key FROM media
+           WHERE kind = 'image' AND legacy_r2_key IS NOT NULL AND consent_status IN ('not_required', 'obtained')
+             AND (caption_en LIKE '%Inauguration Plaque%' OR caption_en LIKE '%Rajatha Bhavana%' OR caption_en LIKE '%Belli Bhavana%')
+           ORDER BY CASE WHEN caption_en LIKE '%Inauguration Plaque%' THEN 0 ELSE 1 END, created_at DESC
+           LIMIT 1`,
+        )
+        .first<{ legacy_r2_key: string }>();
+      if (plaqueRow?.legacy_r2_key) plaquePhotoKey = plaqueRow.legacy_r2_key;
     } catch {
       // media table may be absent in minimal test env
     }
@@ -472,10 +483,16 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
           </div>
           <div class="relative min-h-[280px] bg-forest-950 flex items-center justify-center overflow-hidden">
             <img
-              src={homePhotos.length > 0 && homePhotos[0]?.legacy_r2_key ? `/api/media/${homePhotos[0].legacy_r2_key}` : '/assets/images/campus_hero.jpg'}
-              alt="Belli Bhavana — Jnanavahini Silver Jubilee Building, Koppa"
+              src={
+                plaquePhotoKey
+                  ? `/api/media/${plaquePhotoKey}`
+                  : homePhotos.length > 0 && homePhotos[0]?.legacy_r2_key
+                    ? `/api/media/${homePhotos[0].legacy_r2_key}`
+                    : '/assets/images/campus_hero.jpg'
+              }
+              alt="Unveiling of the Rajatha Bhavana Inauguration Plaque (Dec 5, 2026) — Jnanavahini Koppa"
               loading="lazy"
-              class="absolute inset-0 w-full h-full object-cover opacity-80"
+              class="absolute inset-0 w-full h-full object-cover object-top opacity-85"
             />
             <div class="absolute inset-0 bg-gradient-to-t from-forest-950/90 via-forest-950/45 to-forest-950/20" />
             <div class="relative z-10 w-full p-6 sm:p-7 self-end">

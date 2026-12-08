@@ -643,9 +643,10 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
             {formatBytes(totalBytes)} / 10,240 MB ({pct}%)
           </div>
         </div>
-        <div class="w-full h-2.5 bg-white rounded-full overflow-hidden border border-emerald-200">
-          <div class="h-full bg-forest-800 rounded-full" style={`width:${Math.max(1, pct)}%`} />
-        </div>
+        <svg viewBox="0 0 100 10" preserveAspectRatio="none" class="w-full h-2.5 rounded-full overflow-hidden border border-emerald-200 bg-white block" aria-hidden="true">
+          <rect x="0" y="0" width="100" height="10" fill="#ffffff" />
+          <rect x="0" y="0" width={Math.max(2, pct)} height="10" rx="5" fill="#14532d" />
+        </svg>
         <div class="text-[11px] text-slate-600 mt-2">
           {r2Count} file(s) stored in Cloudflare R2 · ~{remainingPhotos.toLocaleString('en-IN')} compressed photos capacity remaining in free tier.
         </div>

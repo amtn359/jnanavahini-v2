@@ -234,23 +234,66 @@ adminExtendedRoutes.get('/analytics', requirePermission('content:draft'), async 
             <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-saffron-500 inline-block" /> Unique Visitors</span>
           </div>
         </div>
-        <div class="h-44 flex items-end gap-1.5 pt-4 border-b border-slate-100 overflow-x-auto">
-          {dayList.map((d) => {
-            const v = viewsByDay[d] ?? 0;
-            const u = visitorsByDay[d] ?? 0;
-            const vH = v > 0 ? Math.max(8, Math.round((v / maxDaily) * 100)) : 2;
-            const uH = u > 0 ? Math.max(6, Math.round((u / maxDaily) * 100)) : 2;
-            return (
-              <div class="flex-1 min-w-[26px] flex flex-col items-center gap-1" title={`${d}: ${v} views, ${u} visitors`}>
-                <div class="w-full h-32 flex items-end justify-center gap-0.5">
-                  <div class="w-2.5 rounded-t bg-forest-800" style={`height:${vH}%`} />
-                  <div class="w-2.5 rounded-t bg-saffron-500" style={`height:${uH}%`} />
-                </div>
-                <span class="text-[9px] text-slate-400">{d.slice(5)}</span>
-              </div>
-            );
-          })}
-        </div>
+        {(() => {
+          const chartW = Math.max(640, dayList.length * 44);
+          const padL = 34;
+          const padR = 12;
+          const padT = 18;
+          const plotH = 148;
+          const baseY = padT + plotH;
+          const svgH = baseY + 26;
+          const slotW = (chartW - padL - padR) / Math.max(1, dayList.length);
+          const barW = Math.max(6, Math.min(14, Math.floor((slotW - 8) / 2)));
+          const midVal = Math.max(1, Math.round(maxDaily / 2));
+          return (
+            <div class="w-full overflow-x-auto">
+              <svg
+                viewBox={`0 0 ${chartW} ${svgH}`}
+                class="w-full min-w-[540px] h-48 block"
+                role="img"
+                aria-label="Daily Page Views vs Unique Visitors Chart"
+              >
+                {[
+                  { val: maxDaily, y: padT },
+                  { val: midVal, y: padT + Math.round(plotH / 2) },
+                  { val: 0, y: baseY },
+                ].map((g) => (
+                  <g>
+                    <line x1={padL} y1={g.y} x2={chartW - padR} y2={g.y} stroke="#e2e8f0" stroke-width="1" stroke-dasharray={g.val === 0 ? undefined : '3 3'} />
+                    <text x={padL - 6} y={g.y + 3} text-anchor="end" font-size="10" fill="#94a3b8">
+                      {g.val}
+                    </text>
+                  </g>
+                ))}
+
+                {dayList.map((d, idx) => {
+                  const v = viewsByDay[d] ?? 0;
+                  const u = visitorsByDay[d] ?? 0;
+                  const vPx = v > 0 ? Math.max(6, Math.round((v / maxDaily) * plotH)) : 2;
+                  const uPx = u > 0 ? Math.max(5, Math.round((u / maxDaily) * plotH)) : 2;
+                  const cx = padL + idx * slotW + slotW / 2;
+                  const vx = Math.round(cx - barW - 1.5);
+                  const ux = Math.round(cx + 1.5);
+                  return (
+                    <g>
+                      <title>{`${d}: ${v} page views, ${u} unique visitors`}</title>
+                      <rect x={vx} y={baseY - vPx} width={barW} height={vPx} rx="3" fill={v > 0 ? '#14532d' : '#e2e8f0'} />
+                      <rect x={ux} y={baseY - uPx} width={barW} height={uPx} rx="3" fill={u > 0 ? '#f59e0b' : '#f1f5f9'} />
+                      {v > 0 && (
+                        <text x={vx + barW / 2} y={baseY - vPx - 4} text-anchor="middle" font-size="9" font-weight="700" fill="#14532d">
+                          {v}
+                        </text>
+                      )}
+                      <text x={cx} y={baseY + 16} text-anchor="middle" font-size="10" fill="#64748b">
+                        {d.slice(5)}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Most Visited Pages & Wings */}
@@ -267,9 +310,10 @@ adminExtendedRoutes.get('/analytics', requirePermission('content:draft'), async 
                     <span class="font-medium text-slate-800 capitalize">{page}</span>
                     <span class="font-bold text-slate-700">{cnt}</span>
                   </div>
-                  <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div class="h-full bg-forest-800 rounded-full" style={`width:${Math.max(4, Math.round((cnt / maxPageVal) * 100))}%`} />
-                  </div>
+                  <svg viewBox="0 0 100 8" preserveAspectRatio="none" class="w-full h-2 rounded-full overflow-hidden block" aria-hidden="true">
+                    <rect x="0" y="0" width="100" height="8" rx="4" fill="#f1f5f9" />
+                    <rect x="0" y="0" width={Math.max(4, Math.round((cnt / maxPageVal) * 100))} height="8" rx="4" fill="#14532d" />
+                  </svg>
                 </div>
               ))}
             </div>
@@ -288,9 +332,10 @@ adminExtendedRoutes.get('/analytics', requirePermission('content:draft'), async 
                     <span class="font-medium text-slate-800 capitalize">{wing}</span>
                     <span class="font-bold text-slate-700">{cnt}</span>
                   </div>
-                  <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div class="h-full bg-forest-800 rounded-full" style={`width:${Math.max(4, Math.round((cnt / maxWingVal) * 100))}%`} />
-                  </div>
+                  <svg viewBox="0 0 100 8" preserveAspectRatio="none" class="w-full h-2 rounded-full overflow-hidden block" aria-hidden="true">
+                    <rect x="0" y="0" width="100" height="8" rx="4" fill="#f1f5f9" />
+                    <rect x="0" y="0" width={Math.max(4, Math.round((cnt / maxWingVal) * 100))} height="8" rx="4" fill="#14532d" />
+                  </svg>
                 </div>
               ))}
             </div>
@@ -321,9 +366,10 @@ adminExtendedRoutes.get('/analytics', requirePermission('content:draft'), async 
             <div class="text-2xl font-extrabold text-slate-900 mt-1">
               {neuronPct}% <span class="text-sm font-semibold text-slate-600">({aiTodayNeurons.toLocaleString('en-IN')}/10k)</span>
             </div>
-            <div class="w-full h-1.5 bg-white rounded-full overflow-hidden mt-2">
-              <div class="h-full bg-saffron-500 rounded-full" style={`width:${Math.max(2, neuronPct)}%`} />
-            </div>
+            <svg viewBox="0 0 100 6" preserveAspectRatio="none" class="w-full h-1.5 rounded-full overflow-hidden mt-2 block" aria-hidden="true">
+              <rect x="0" y="0" width="100" height="6" rx="3" fill="#ffffff" />
+              <rect x="0" y="0" width={Math.max(2, neuronPct)} height="6" rx="3" fill="#f59e0b" />
+            </svg>
           </div>
           <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200">
             <div class="text-xs font-medium text-slate-600">JnanaMitra Languages</div>
