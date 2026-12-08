@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { bumpContentVersion } from '../lib/content';
 import type { Env } from '../env';
 import type { AuthVariables } from '../middleware/session';
 import { requirePermission } from '../middleware/require-role';
@@ -148,20 +149,45 @@ adminCrmRoutes.get('/leads/export.csv', requirePermission('crm:export'), async (
   });
 });
 
+interface CommitteeMember {
+  id: string;
+  name: string;
+  role: string;
+  batch: string;
+  city: string;
+}
+
+async function getAlumniCommittee(db: D1Database): Promise<CommitteeMember[]> {
+  try {
+    const row = await db.prepare("SELECT value FROM settings WHERE key = 'alumni_committee_json'").first<{ value: string }>();
+    if (!row?.value) return [];
+    const parsed = JSON.parse(row.value);
+    return Array.isArray(parsed) ? (parsed as CommitteeMember[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 adminCrmRoutes.get('/alumni', requirePermission('crm:read'), async (c) => {
   const session = c.get('session')!;
-  const rows = (
-    await c.env.DB.prepare(
+  const msg = c.req.query('msg');
+  const [alumniRes, committee] = await Promise.all([
+    c.env.DB.prepare(
       'SELECT id, full_name, father_name, batch_year, wing_studied, education, occupation, organization, city, phone, email, whatsapp_opt_in, created_at FROM alumni_records ORDER BY created_at DESC LIMIT 200',
-    ).all<Record<string, unknown>>()
-  ).results ?? [];
+    ).all<Record<string, unknown>>(),
+    getAlumniCommittee(c.env.DB),
+  ]);
+  const rows = alumniRes.results ?? [];
 
   return c.html(
     <AdminLayout title="Alumni Directory" session={session} activeNav="alumni">
+      {msg && (
+        <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>
+      )}
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
           <h1 class="font-heading text-2xl font-bold text-forest-900">Alumni Registrations ({rows.length})</h1>
-          <p class="text-xs text-slate-500 mt-0.5">Nachiketha Poorvachatra Parishat directory (10 verified fields).</p>
+          <p class="text-xs text-slate-500 mt-0.5">Poorva Chhatra Parishat directory &amp; Core Committee office bearers.</p>
         </div>
         <a
           href="/admin/alumni/export.csv"
@@ -210,8 +236,102 @@ adminCrmRoutes.get('/alumni', requirePermission('crm:read'), async (c) => {
           </table>
         </div>
       )}
+
+      {/* Poorva Chhatra Parishat Core Committee Manager */}
+      <div class="mt-8 p-5 rounded-2xl border border-slate-200 bg-white space-y-4">
+        <div>
+          <h2 class="font-heading text-lg font-bold text-forest-900">Poorva Chhatra Parishat — Core Committee</h2>
+          <p class="text-xs text-slate-500">Add President, Vice President, Secretary, Treasurer &amp; Core Committee members shown on the public Alumni page.</p>
+        </div>
+        <form method="post" action="/admin/alumni/committee" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+          <input type="hidden" name="csrf_token" value={session.csrfToken} />
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Full Name</label>
+            <input name="name" required placeholder="e.g. Sri Ramesh Hegde" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Committee Role</label>
+            <select name="role" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+              <option value="President">President</option>
+              <option value="Vice President">Vice President</option>
+              <option value="Secretary">Secretary</option>
+              <option value="Joint Secretary">Joint Secretary</option>
+              <option value="Treasurer">Treasurer</option>
+              <option value="Core Committee Member">Core Committee Member</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Batch Year</label>
+            <input name="batch" placeholder="e.g. 2015 SSLC" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">City / Profession</label>
+            <input name="city" placeholder="e.g. Bengaluru" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+          </div>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+            + Add Member
+          </button>
+        </form>
+
+        {committee.length > 0 ? (
+          <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
+            {committee.map((m) => (
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">{m.role}</div>
+                  <div class="font-bold text-sm text-forest-900 truncate">{m.name}</div>
+                  <div class="text-[11px] text-slate-500 truncate">{[m.batch, m.city].filter(Boolean).join(' · ') || 'Poorva Chhatra Parishat'}</div>
+                </div>
+                <form method="post" action={`/admin/alumni/committee/${m.id}/delete`} class="m-0 shrink-0">
+                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                  <button type="submit" class="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold cursor-pointer">
+                    Remove
+                  </button>
+                </form>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p class="text-xs text-slate-400">No committee members added yet. Add office bearers above to publish them on the Alumni page.</p>
+        )}
+      </div>
     </AdminLayout>,
   );
+});
+
+adminCrmRoutes.post('/alumni/committee', requirePermission('crm:write'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const name = String(form.name ?? '').trim();
+  const role = String(form.role ?? 'Core Committee Member').trim();
+  const batch = String(form.batch ?? '').trim();
+  const city = String(form.city ?? '').trim();
+  if (!name) return c.redirect('/admin/alumni?msg=Name+is+required', 302);
+  const list = await getAlumniCommittee(c.env.DB);
+  list.push({ id: `cm_${crypto.randomUUID().slice(0, 8)}`, name, role, batch, city });
+  await c.env.DB.prepare(
+    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('alumni_committee_json', ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+  )
+    .bind(JSON.stringify(list))
+    .run();
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/alumni?msg=Committee+member+added', 302);
+});
+
+adminCrmRoutes.post('/alumni/committee/:id/delete', requirePermission('crm:write'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = c.req.param('id');
+  const list = (await getAlumniCommittee(c.env.DB)).filter((m) => m.id !== id);
+  await c.env.DB.prepare(
+    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('alumni_committee_json', ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+  )
+    .bind(JSON.stringify(list))
+    .run();
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/alumni?msg=Committee+member+removed', 302);
 });
 
 adminCrmRoutes.get('/alumni/export.csv', requirePermission('crm:export'), async (c) => {

@@ -36,6 +36,19 @@ function extractYouTubeId(rawUrl: string | undefined): string {
   return '';
 }
 
+function getTwoLetterInitials(rawName: string): string {
+  const cleaned = rawName
+    .replace(/^(?:Sri|Smt\.?|Dr\.?|Prof\.?|Km\.?|Mr\.?|Mrs\.?|Ms\.?)\s+/i, '')
+    .trim();
+  const parts = cleaned.split(/[\s.]+/).filter((p) => /[A-Za-z\u0C80-\u0CFF]/.test(p));
+  const first = parts[0];
+  const second = parts[1];
+  if (first && second) {
+    return `${first.slice(0, 1)}${second.slice(0, 1)}`.toUpperCase();
+  }
+  return (cleaned.slice(0, 2) || 'JV').toUpperCase();
+}
+
 // Live JSON Search API powering the global Ctrl+K Quick-Search Modal
 publicRoutes.get('/api/search', async (c) => {
   const lang = parseLang(c.req.query('lang') ?? 'en');
@@ -1001,13 +1014,13 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
                   >
                     <span class="w-1.5 h-1.5 rounded-full bg-white" />
                   </span>
-                  <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-cream via-white to-emerald-50/40 border border-slate-200/90 group-hover:border-forest-300 group-hover:shadow-md transition-all">
+                  <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-cream via-white to-emerald-50/40 border border-slate-200/90 group-hover:border-forest-200 group-hover:shadow-md transition-all">
                     <div class="flex flex-wrap items-center gap-2.5 mb-1.5">
                       <span
                         class={`inline-block text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
                           idx === timeline.length - 1
                             ? 'bg-saffron-500 text-forest-950'
-                            : 'bg-forest-900 text-saffron-300'
+                            : 'bg-forest-900 text-saffron-400'
                         }`}
                       >
                         {item.year}
@@ -1248,7 +1261,7 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
                   </div>
                 </div>
                 <div class="bg-forest-900/90 rounded-2xl p-5 border border-forest-700/60 space-y-2 text-xs text-forest-100">
-                  <div class="font-bold text-saffron-300 uppercase tracking-wider text-[11px]">
+                  <div class="font-bold text-saffron-400 uppercase tracking-wider text-[11px]">
                     {lang === 'kn' ? 'ಪ್ರಮುಖ ವಿಶೇಷತೆಗಳು' : 'Key Highlights'}
                   </div>
                   <ul class="space-y-1.5">
@@ -1317,8 +1330,8 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
                 data-faculty-cat={member.category}
                 class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5"
               >
-                <div class="w-10 h-10 rounded-full bg-forest-900 text-saffron-300 font-bold text-sm flex items-center justify-center shrink-0">
-                  {member.name.slice(0, 1).toUpperCase()}
+                <div class="w-11 h-11 rounded-full bg-forest-900 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0 border border-saffron-400/40 shadow-xs">
+                  {getTwoLetterInitials(member.name)}
                 </div>
                 <div class="min-w-0">
                   <div class="font-bold text-forest-900 text-sm">{member.name}</div>
@@ -1386,8 +1399,108 @@ publicRoutes.get('/:lang{(en|kn)}/wings/:slug', async (c) => {
         jsonLd: slug === 'puc' ? [pucCourseJsonLd(siteUrl)] : [],
       }}
     >
-      <h1 class="font-heading text-3xl font-bold text-forest-900 mb-3">{title}</h1>
-      <p class="text-slate-800 mb-6 leading-relaxed">{wing?.short_desc ?? ''}</p>
+      {/* Breadcrumb Back Link + 5-Wing Quick Switcher */}
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200">
+        <a
+          href={`/${lang}/wings`}
+          class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-forest-900 hover:text-saffron-700 bg-white border border-slate-200 px-3.5 py-2 rounded-xl shadow-xs transition-colors"
+        >
+          ← {lang === 'kn' ? 'ಎಲ್ಲಾ ವಿಭಾಗಗಳಿಗೆ ಹಿಂತಿರುಗಿ' : 'Back to All Institutions'}
+        </a>
+        <div class="flex flex-wrap gap-1.5">
+          {[
+            { slug: 'shishu-mandira', en: 'Shishu Mandira', kn: 'ಶಿಶು ಮಂದಿರ' },
+            { slug: 'primary', en: 'Primary (1–7)', kn: 'ಪ್ರಾಥಮಿಕ (1–7)' },
+            { slug: 'high-school', en: 'High School (8–10)', kn: 'ಪ್ರೌಢಶಾಲೆ (8–10)' },
+            { slug: 'puc', en: 'PU College (+2)', kn: 'ಪಿಯು ಕಾಲೇಜು (+2)' },
+            { slug: 'navachetana', en: 'Navachetana', kn: 'ನವಚೇತನ' },
+          ].map((wItem) => (
+            <a
+              href={`/${lang}/wings/${wItem.slug}`}
+              class={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                slug === wItem.slug
+                  ? 'bg-forest-900 text-saffron-400'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-forest-50'
+              }`}
+            >
+              {lang === 'kn' ? wItem.kn : wItem.en}
+            </a>
+          ))}
+        </div>
+      </div>
+
+      <div class="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm mb-8 space-y-6">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div class="max-w-3xl">
+            <h1 class="font-heading text-3xl sm:text-4xl font-bold text-forest-900 mb-3">{title}</h1>
+            <p class="text-slate-700 text-base leading-relaxed">{wing?.short_desc ?? ''}</p>
+          </div>
+          <div class="flex flex-wrap gap-2.5 shrink-0">
+            <a href={`/${lang}/admissions`} class="bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-xs">
+              {lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ ಅರ್ಜಿ' : 'Apply for Admission'}
+            </a>
+            <button
+              type="button"
+              data-ask-jnanamitra={`Tell me detailed syllabus, timings, facilities, and admission info for ${title} at Jnanavahini Koppa.`}
+              class="bg-forest-900 hover:bg-forest-800 text-white font-semibold text-xs sm:text-sm px-4 py-2.5 rounded-xl cursor-pointer"
+            >
+              ✨ {lang === 'kn' ? 'ಜ್ಞಾನಮಿತ್ರ ಕೇಳಿ' : 'Ask JnanaMitra'}
+            </button>
+          </div>
+        </div>
+
+        {/* Rich Wing-Specific Highlights */}
+        {(() => {
+          const wingDetails: Record<string, { cards: Array<{ titleEn: string; titleKn: string; descEn: string; descKn: string }> }> = {
+            'shishu-mandira': {
+              cards: [
+                { titleEn: 'Joyful Early Learning', titleKn: 'ಆನಂದದಾಯಕ ಪ್ರಾರಂಭಿಕ ಕಲಿಕೆ', descEn: 'Activity-based learning through stories, shlokas, nature walks, clay modeling, and mother-tongue foundational literacy.', descKn: 'ಕಥೆ, ಶ್ಲೋಕ, ಪ್ರಕೃತಿ ವೀಕ್ಷಣೆ ಮತ್ತು ಚಟುವಟಿಕೆ ಆಧಾರಿತ ಕಲಿಕೆ.' },
+                { titleEn: 'Samskara & Nutrition', titleKn: 'ಸಂಸ್ಕಾರ ಮತ್ತು ಪೌಷ್ಟಿಕ ಆಹಾರ', descEn: 'Morning Saraswati Vandana, free Sharada Prasada mid-day meals, and safe, loving care for ages 3–6.', descKn: 'ಬೆಳಿಗ್ಗೆ ಸರಸ್ವತಿ ವಂದನೆ, ಉಚಿತ ಶಾರದಾ ಪ್ರಸಾದ ಹಾಗೂ ಸುರಕ್ಷಿತ ವಾತಾವರಣ.' },
+                { titleEn: 'Parent Partnership', titleKn: 'ಪೋಷಕರ ಸಹಭಾಗಿತ್ವ', descEn: 'Regular Matru Mandali interactions and milestone celebrations to nurture curiosity and confidence.', descKn: 'ಮಾತೃ ಮಂಡಳಿ ಸಭೆಗಳು ಮತ್ತು ಮಕ್ಕಳ ಪ್ರತಿಭಾ ಪ್ರದರ್ಶನ.' },
+              ],
+            },
+            primary: {
+              cards: [
+                { titleEn: 'Karnataka State Syllabus (Grades 1–7)', titleKn: 'ಕರ್ನಾಟಕ ರಾಜ್ಯ ಪಠ್ಯಕ್ರಮ (1–7ನೇ ತರಗತಿ)', descEn: 'English-medium instruction with strong foundations in Kannada, English, Hindi/Sanskrit, Mathematics, Science, and Social Studies.', descKn: 'ಕನ್ನಡ, ಇಂಗ್ಲಿಷ್, ಗಣಿತ, ವಿಜ್ಞಾನ ಮತ್ತು ಸಮಾಜ ವಿಜ್ಞಾನದಲ್ಲಿ ಭದ್ರ ಬುನಾದಿ.' },
+                { titleEn: 'Prathibha Pradarshini & Labs', titleKn: 'ಪ್ರತಿಭಾ ಪ್ರದರ್ಶಿನಿ ಮತ್ತು ಲ್ಯಾಬ್', descEn: 'Every Thursday stage-confidence showcase judged by parents, plus 30-computer lab, library, Yoga, and Karate.', descKn: 'ಪ್ರತಿ ಗುರುವಾರ ಪ್ರತಿಭಾ ಪ್ರದರ್ಶಿನಿ ವೇದಿಕೆ, 30 ಕಂಪ್ಯೂಟರ್ ಲ್ಯಾಬ್, ಯೋಗ ಮತ್ತು ಕರಾಟೆ.' },
+                { titleEn: 'Free Sharada Prasada & Rural Transport', titleKn: 'ಉಚಿತ ಶಾರದಾ ಪ್ರಸಾದ ಮತ್ತು ವಾಹನ ಸೌಲಭ್ಯ', descEn: '20+ years of free Sringeri Sri Matha mid-day meals and school bus routes covering Koppa, Sringeri, N.R. Pura, and Balehonnur.', descKn: 'ಶೃಂಗೇರಿ ಶ್ರೀಮಠದ ಉಚಿತ ಮಧ್ಯಾಹ್ನದ ಭೋಜನ ಹಾಗೂ ಗ್ರಾಮೀಣ ಶಾಲಾ ಬಸ್ ಸೌಲಭ್ಯ.' },
+              ],
+            },
+            'high-school': {
+              cards: [
+                { titleEn: '12-Year 100% SSLC Track Record', titleKn: 'ಸತತ 12 ವರ್ಷ 100% SSLC ಸಾಧನೆ', descEn: 'Ranked 1st in Koppa Taluk (95% quality score) and 6th in Karnataka State with personalized mentoring and evening study circles.', descKn: 'ಕೊಪ್ಪ ತಾಲೂಕಿಗೆ ಪ್ರಥಮ ಮತ್ತು ರಾಜ್ಯಕ್ಕೆ 6ನೇ ಸ್ಥಾನ — ವೈಯಕ್ತಿಕ ಮಾರ್ಗದರ್ಶನ.' },
+                { titleEn: 'Science Labs, DigiLab & Sports', titleKn: 'ವಿಜ್ಞಾನ ಪ್ರಯೋಗಾಲಯ ಮತ್ತು ಕ್ರೀಡೆ', descEn: 'Hands-on Physics/Chemistry/Biology labs, Smart Classrooms, weekly Wednesday Prathibha Pradarshini, and State-level sports coaching.', descKn: 'ಸುಸಜ್ಜಿತ ವಿಜ್ಞಾನ ಲ್ಯಾಬ್, ಸ್ಮಾರ್ಟ್ ಕ್ಲಾಸ್ ಹಾಗೂ ರಾಜ್ಯ ಮಟ್ಟದ ಕ್ರೀಡಾ ತರಬೇತಿ.' },
+                { titleEn: 'Value-Based Holistic Growth', titleKn: 'ಮೌಲ್ಯಾಧಾರಿತ ಸಮಗ್ರ ವಿಕಾಸ', descEn: 'Panchamukhi Shikshana combining academics with Yoga, Ghosh, Bandset, Trekking, Bhagavad Gita, and civic responsibility.', descKn: 'ಯೋಗ, ಘೋಷ್, ಚಾರಣ ಮತ್ತು ಭಗವದ್ಗೀತೆಯೊಂದಿಗೆ ಪಂಚಮುಖಿ ಶಿಕ್ಷಣ.' },
+              ],
+            },
+            puc: {
+              cards: [
+                { titleEn: '100% II PUC Pass & Merit Concessions', titleKn: '100% II PUC ಫಲಿತಾಂಶ ಮತ್ತು ಶುಲ್ಕ ರಿಯಾಯಿತಿ', descEn: 'Only 100% PU College in Koppa Taluk (2025–26: 8 Distinctions, 3 First Class). Fee concessions for 95%+ SSLC achievers.', descKn: 'ಕೊಪ್ಪ ತಾಲೂಕಿನ ಏಕಮಾತ್ರ 100% ಪಿಯು ಕಾಲೇಜು. 95%+ SSLC ಅಂಕಗಳಿಗೆ ಶುಲ್ಕ ರಿಯಾಯಿತಿ.' },
+                { titleEn: 'PCMB, PCMC & EBCA + Competitive Coaching', titleKn: 'PCMB, PCMC, EBCA + ಸ್ಪರ್ಧಾತ್ಮಕ ತರಬೇತಿ', descEn: 'Integrated Day-1 coaching for NEET, JEE, K-CET, CA & CS Foundation alongside 30-computer and full PU Science labs.', descKn: 'NEET, JEE, K-CET, CA ಮತ್ತು CS ತರಬೇತಿ ಹಾಗೂ ಆಧುನಿಕ ಪ್ರಯೋಗಾಲಯಗಳು.' },
+                { titleEn: 'Separate Boys & Girls Hostels', titleKn: 'ಪ್ರತ್ಯೇಕ ಬಾಲಕ-ಬಾಲಕಿಯರ ಹಾಸ್ಟೆಲ್', descEn: 'Safe, disciplined residential hostels for Malnad students, healthy meals, and direct helpline support (8762564754).', descKn: 'ಮಲೆನಾಡು ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಸುರಕ್ಷಿತ ಪ್ರತ್ಯೇಕ ವಸತಿ ನಿಲಯ ಸೌಲಭ್ಯ.' },
+              ],
+            },
+            navachetana: {
+              cards: [
+                { titleEn: '100% Free Special Education (Since 2006)', titleKn: '100% ಉಚಿತ ವಿಶೇಷ ಶಿಕ್ಷಣ (2006ರಿಂದ)', descEn: 'Guided by Sri Arunachetana (Bengaluru) and supported by Karnataka Bank CSR & Seva Vahini Trust (80G/12A).', descKn: 'ಬೆಂಗಳೂರಿನ ಅರುಣಚೇತನ ಮಾರ್ಗದರ್ಶನ ಮತ್ತು ಕರ್ನಾಟಕ ಬ್ಯಾಂಕ್ CSR ನೆರವಿನೊಂದಿಗೆ ಉಚಿತ ಸೇವೆ.' },
+                { titleEn: 'IEP, Speech & Physiotherapy', titleKn: 'IEP, ವಾಕ್ ಚಿಕಿತ್ಸೆ ಮತ್ತು ಫಿಸಿಯೋಥೆರಪಿ', descEn: 'Every child receives an Individualized Education Plan (IEP), speech therapy, physiotherapy, and therapeutic yoga.', descKn: 'ಪ್ರತಿ ಮಗುವಿಗೆ ಪ್ರತ್ಯೇಕ ಕಲಿಕಾ ಯೋಜನೆ, ವಾಕ್ ಚಿಕಿತ್ಸೆ, ಫಿಸಿಯೋಥೆರಪಿ ಮತ್ತು ಯೋಗ.' },
+                { titleEn: 'Parent Counseling & Vocational Care', titleKn: 'ಪೋಷಕರ ಸಮಾಲೋಚನೆ ಮತ್ತು ತರಬೇತಿ', descEn: 'Empowering families across Malnad with parent counseling, life-skills training, and free mid-day meals.', descKn: 'ಪೋಷಕರಿಗೆ ಸಮಾಲೋಚನೆ, ಜೀವನ ಕೌಶಲ್ಯ ತರಬೇತಿ ಹಾಗೂ ಉಚಿತ ಮಧ್ಯಾಹ್ನದ ಭೋಜನ.' },
+              ],
+            },
+          };
+          const details = wingDetails[slug] ?? wingDetails['primary']!;
+          return (
+            <div class="grid md:grid-cols-3 gap-4 pt-2">
+              {details.cards.map((card) => (
+                <div class="bg-cream rounded-2xl p-4 border border-slate-200/80">
+                  <h2 class="font-heading font-bold text-forest-900 text-sm mb-1.5">{lang === 'kn' ? card.titleKn : card.titleEn}</h2>
+                  <p class="text-xs text-slate-600 leading-relaxed">{lang === 'kn' ? card.descKn : card.descEn}</p>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
+      </div>
       {slug === 'navachetana' ? (
         <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
           {NAVACHETANA_GALLERY.map((item) => (
@@ -1464,7 +1577,7 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
       >
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
-            <span class="inline-block text-[11px] font-bold uppercase tracking-wider bg-saffron-500/20 text-saffron-200 border border-saffron-400/30 px-2.5 py-0.5 rounded-full mb-1.5">
+            <span class="inline-block text-[11px] font-bold uppercase tracking-wider bg-saffron-500/20 text-saffron-100 border border-saffron-400/30 px-2.5 py-0.5 rounded-full mb-1.5">
               ✨ {lang === 'kn' ? 'ಸ್ಮಾರ್ಟ್ ವಿಭಾಗ ಮತ್ತು ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಮಾರ್ಗದರ್ಶಿ' : 'Smart Stream & Fee Concession Finder'}
             </span>
             <h2 class="font-heading text-xl sm:text-2xl font-bold">
@@ -1588,8 +1701,35 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
   );
 });
 
-publicRoutes.get('/:lang{(en|kn)}/alumni', (c) => {
+publicRoutes.get('/:lang{(en|kn)}/alumni', async (c) => {
   const lang = parseLang(c.req.param('lang'));
+  const db = c.env?.DB;
+  let statAlumniTotal = '350+';
+  let statSslcBatches = '12';
+  let statPrimaryBatches = '2';
+  let committee: Array<{ id: string; name: string; role: string; batch: string; city: string }> = [];
+
+  if (db) {
+    try {
+      const sRows =
+        (
+          await db
+            .prepare("SELECT key, value FROM settings WHERE key IN ('stat_alumni_total', 'stat_sslc_batches', 'stat_primary_batches', 'alumni_committee_json')")
+            .all<{ key: string; value: string }>()
+        ).results ?? [];
+      const sMap = new Map(sRows.map((r) => [r.key, r.value]));
+      if (sMap.get('stat_alumni_total')?.trim()) statAlumniTotal = sMap.get('stat_alumni_total')!.trim();
+      if (sMap.get('stat_sslc_batches')?.trim()) statSslcBatches = sMap.get('stat_sslc_batches')!.trim();
+      if (sMap.get('stat_primary_batches')?.trim()) statPrimaryBatches = sMap.get('stat_primary_batches')!.trim();
+      if (sMap.get('alumni_committee_json')) {
+        const parsed = JSON.parse(sMap.get('alumni_committee_json')!);
+        if (Array.isArray(parsed)) committee = parsed;
+      }
+    } catch {
+      // fallback to defaults
+    }
+  }
+
   return c.html(
     <PublicLayout
       nonce={c.get('cspNonce') ?? ''}
@@ -1601,81 +1741,193 @@ publicRoutes.get('/:lang{(en|kn)}/alumni', (c) => {
         siteUrl: getSiteUrl(c.env),
       }}
     >
-      <h1 class="font-heading text-3xl font-bold text-forest-900 mb-2">{t(lang, 'alumni.title')}</h1>
-      <p class="text-slate-700 mb-6">{t(lang, 'alumni.subtitle')}</p>
+      <div class="space-y-10">
+        {/* Full-Width Hero & Impact Stats Row */}
+        <section class="bg-forest-900 text-white rounded-3xl p-7 sm:p-10 shadow-lg space-y-6">
+          <div class="max-w-3xl">
+            <span class="inline-block text-[11px] font-bold uppercase tracking-wider bg-saffron-500/20 text-saffron-100 border border-saffron-400/35 px-3 py-1 rounded-full mb-3">
+              {lang === 'kn' ? 'ಪೂರ್ವ ಛಾತ್ರ ಪರಿಷತ್ • ಸ್ಥಾಪನೆ 2023–24' : 'Poorva Chhatra Parishat • Founded 2023–24'}
+            </span>
+            <h1 class="font-heading text-3xl sm:text-4xl font-bold text-white mb-2">{t(lang, 'alumni.title')}</h1>
+            <p class="text-sm sm:text-base text-forest-100/90 leading-relaxed">
+              {lang === 'kn'
+                ? 'ಕಳೆದ 25 ವರ್ಷಗಳಲ್ಲಿ ನಚಿಕೇತ ಮತ್ತು ಜ್ಞಾನವಾಹಿನಿಯಿಂದ ಹೊರಹೊಮ್ಮಿದ ನೂರಾರು ವಿದ್ಯಾರ್ಥಿಗಳು ಇಂದು ವಿಜ್ಞಾನ, ವೈದ್ಯಕೀಯ, ಎಂಜಿನಿಯರಿಂಗ್, ಉದ್ಯಮ ಮತ್ತು ಸಾರ್ವಜನಿಕ ಸೇವೆಯಲ್ಲಿ ದೇಶ-ವಿದೇಶಗಳಲ್ಲಿ ಸೇವೆ ಸಲ್ಲಿಸುತ್ತಿದ್ದಾರೆ.'
+                : 'Connecting graduates of Nachiketha School & Jnanavahini Institutions across 25 years of value-based education — united ahead of our Rajatha Jnana Sambhrama Silver Jubilee.'}
+            </p>
+          </div>
 
-      <div class="bg-forest-50 border border-forest-200 rounded-2xl p-5 mb-6 max-w-2xl">
-        <h2 class="font-heading font-bold text-forest-900 text-base mb-1">
-          {lang === 'kn' ? 'ಪೂರ್ವ ಛಾತ್ರ ಪರಿಷತ್ (ಸ್ಥಾಪನೆ: 2023–24)' : 'Poorva Chhatra Parishat (Founded 2023–24)'}
-        </h2>
-        <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
-          {lang === 'kn'
-            ? 'ನಮ್ಮ ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳು ಇಂದು ಬಾಹ್ಯಾಕಾಶ ವಿಜ್ಞಾನ (ಅಕ್ಷಯ್ ಶಾಸ್ತ್ರಿ — ವಿಜ್ಞಾನಿ-ಸಿ, ಬೆಲ್ಲಾಟ್ರಿಕ್ಸ್ ಏರೋಸ್ಪೇಸ್), NITK ಸುರತ್ಕಲ್ (ಶ್ಯಾಮ್ ಪ್ರಮೋದ್ — ರಾಷ್ಟ್ರೋತ್ಥಾನ ತಪಸ್ ವಿದ್ಯಾರ್ಥಿ), ವೈದ್ಯಕೀಯ, ಎಂಜಿನಿಯರಿಂಗ್ ಮತ್ತು ಸಾರ್ವಜನಿಕ ಸೇವೆಯಲ್ಲಿ ಮಿಂಚುತ್ತಿದ್ದಾರೆ.'
-            : 'Our graduates shine across aerospace engineering (Akshay Shastry — Scientist-C, Space Mechanisms Division, Bellatrix Aerospace), premier institutes (Shyam Pramod — Rashtrotthana Tapas scholar, NITK Surathkal), medicine, technology, and public service.'}
-        </p>
-      </div>
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-forest-950/75 border border-saffron-400/30 rounded-2xl p-4 sm:p-5">
+              <div class="font-heading text-2xl sm:text-3xl font-extrabold text-saffron-400">{statAlumniTotal}</div>
+              <div class="text-xs sm:text-sm font-bold text-white mt-1">
+                {lang === 'kn' ? 'ಒಟ್ಟು ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳು' : 'Total Alumni Graduates'}
+              </div>
+              <div class="text-[11px] text-forest-200 mt-0.5">
+                {lang === 'kn' ? 'ದೇಶ-ವಿದೇಶಗಳಲ್ಲಿ ಸೇವೆ' : 'Across India & Worldwide'}
+              </div>
+            </div>
+            <div class="bg-forest-950/75 border border-white/15 rounded-2xl p-4 sm:p-5">
+              <div class="font-heading text-2xl sm:text-3xl font-extrabold text-saffron-400">{statSslcBatches}</div>
+              <div class="text-xs sm:text-sm font-bold text-white mt-1">
+                {lang === 'kn' ? '10ನೇ ತರಗತಿ (SSLC) ಬ್ಯಾಚ್‌ಗಳು' : '10th (SSLC) Batches'}
+              </div>
+              <div class="text-[11px] text-forest-200 mt-0.5">
+                {lang === 'kn' ? '100% ಫಲಿತಾಂಶದ ಪರಂಪರೆ' : 'All 12 with 100% Pass Rate'}
+              </div>
+            </div>
+            <div class="bg-forest-950/75 border border-white/15 rounded-2xl p-4 sm:p-5">
+              <div class="font-heading text-2xl sm:text-3xl font-extrabold text-saffron-400">{statPrimaryBatches}</div>
+              <div class="text-xs sm:text-sm font-bold text-white mt-1">
+                {lang === 'kn' ? 'ಆರಂಭಿಕ 7ನೇ ತರಗತಿ ಬ್ಯಾಚ್‌ಗಳು' : 'Early 7th Std Batches'}
+              </div>
+              <div class="text-[11px] text-forest-200 mt-0.5">
+                {lang === 'kn' ? 'ಪ್ರೌಢಶಾಲೆ ಆರಂಭಕ್ಕೂ ಮುನ್ನ' : 'Prior to High School Founding'}
+              </div>
+            </div>
+            <div class="bg-forest-950/75 border border-white/15 rounded-2xl p-4 sm:p-5">
+              <div class="font-heading text-2xl sm:text-3xl font-extrabold text-saffron-400">2023–24</div>
+              <div class="text-xs sm:text-sm font-bold text-white mt-1">
+                {lang === 'kn' ? 'ಪೂರ್ವ ಛಾತ್ರ ಪರಿಷತ್' : 'Association Founded'}
+              </div>
+              <div class="text-[11px] text-forest-200 mt-0.5">
+                {lang === 'kn' ? 'ಮಾರ್ಗದರ್ಶನ ಮತ್ತು ಸೇವಾ ವೇದಿಕೆ' : 'Alumni Fellowship & Seva'}
+              </div>
+            </div>
+          </div>
+        </section>
 
-      <form method="post" action="/api/forms/alumni" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4 max-w-2xl">
-        <input type="hidden" name="lang" value={lang} />
-        <input type="text" name="website_hp" tabindex={-1} autocomplete="off" class="hidden" aria-hidden="true" />
-        <div class="grid md:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-sm font-medium mb-1" for="full_name">Full Name</label>
-            <input id="full_name" name="full_name" required class="w-full border rounded px-3 py-2" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="father_name">Father's Name</label>
-            <input id="father_name" name="father_name" required class="w-full border rounded px-3 py-2" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="batch_year">Batch (Year Passed Out)</label>
-            <input id="batch_year" name="batch_year" required placeholder="e.g. 2016" class="w-full border rounded px-3 py-2" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="wing_studied">Wing Studied</label>
-            <select id="wing_studied" name="wing_studied" required class="w-full border rounded px-3 py-2">
-              <option value="primary">{t(lang, 'wing.primary')}</option>
-              <option value="highschool">{t(lang, 'wing.highschool')}</option>
-              <option value="puc">{t(lang, 'wing.puc')}</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="education">Education</label>
-            <input id="education" name="education" class="w-full border rounded px-3 py-2" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="occupation">Current Occupation</label>
-            <input id="occupation" name="occupation" class="w-full border rounded px-3 py-2" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="organization">Organization</label>
-            <input id="organization" name="organization" class="w-full border rounded px-3 py-2" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="city">City</label>
-            <input id="city" name="city" class="w-full border rounded px-3 py-2" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="phone">Phone</label>
-            <input id="phone" name="phone" type="tel" required class="w-full border rounded px-3 py-2" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium mb-1" for="email">Email</label>
-            <input id="email" name="email" type="email" class="w-full border rounded px-3 py-2" />
+        {/* Full-Width 2-Column Workspace */}
+        <div class="grid lg:grid-cols-5 gap-8 items-start">
+          <form method="post" action="/api/forms/alumni" class="lg:col-span-3 bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+            <div>
+              <h2 class="font-heading text-xl font-bold text-forest-900">
+                {lang === 'kn' ? 'ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿ ನೋಂದಣಿ ಅರ್ಜಿ' : 'Alumni Directory Registration'}
+              </h2>
+              <p class="text-xs text-slate-500 mt-0.5">
+                {lang === 'kn' ? 'ರಜತ ಮಹೋತ್ಸವದ ಆಹ್ವಾನ ಮತ್ತು ಪರಿಷತ್ ಸಂಪರ್ಕಕ್ಕಾಗಿ ನೋಂದಾಯಿಸಿ.' : 'Join the official directory for Silver Jubilee invites and batch reunions.'}
+              </p>
+            </div>
+            <input type="hidden" name="lang" value={lang} />
+            <input type="text" name="website_hp" tabindex={-1} autocomplete="off" class="hidden" aria-hidden="true" />
+            <div class="grid md:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-sm font-medium mb-1" for="full_name">Full Name</label>
+                <input id="full_name" name="full_name" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="father_name">Father's Name</label>
+                <input id="father_name" name="father_name" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="batch_year">Batch (Year Passed Out)</label>
+                <input id="batch_year" name="batch_year" required placeholder="e.g. 2016" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="wing_studied">Wing Studied</label>
+                <select id="wing_studied" name="wing_studied" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+                  <option value="primary">{t(lang, 'wing.primary')}</option>
+                  <option value="highschool">{t(lang, 'wing.highschool')}</option>
+                  <option value="puc">{t(lang, 'wing.puc')}</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="education">Education</label>
+                <input id="education" name="education" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="occupation">Current Occupation</label>
+                <input id="occupation" name="occupation" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="organization">Organization</label>
+                <input id="organization" name="organization" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="city">City</label>
+                <input id="city" name="city" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="phone">Phone</label>
+                <input id="phone" name="phone" type="tel" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1" for="email">Email</label>
+                <input id="email" name="email" type="email" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="whatsapp_opt_in" value="1" />
+              <span>Receive Silver Jubilee &amp; alumni updates on WhatsApp</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="privacy_consent" value="1" required />
+              <span>I agree to the Jnanavahini Alumni Privacy Policy.</span>
+            </label>
+            <button type="submit" class="bg-forest-900 hover:bg-forest-800 text-white font-semibold px-6 py-2.5 rounded-xl cursor-pointer">
+              {t(lang, 'alumni.submit')}
+            </button>
+          </form>
+
+          <div class="lg:col-span-2 space-y-6">
+            <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-3">
+              <h2 class="font-heading text-lg font-bold text-forest-900">
+                {lang === 'kn' ? 'ಪೂರ್ವ ಛಾತ್ರ ಪರಿಷತ್ ಉದ್ದೇಶಗಳು' : 'About Poorva Chhatra Parishat'}
+              </h2>
+              <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                {lang === 'kn'
+                  ? '2023–24ರಲ್ಲಿ ಸ್ಥಾಪನೆಯಾದ ಪೂರ್ವ ಛಾತ್ರ ಪರಿಷತ್ ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳನ್ನು ಒಗ್ಗೂಡಿಸಿ ವೃತ್ತಿ ಮಾರ್ಗದರ್ಶನ, ರಜತ ಮಹೋತ್ಸವದ ಸಹಕಾರ ಮತ್ತು ನವಚೇತನ ಹಾಗೂ ಗ್ರಾಮೀಣ ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಪ್ರೇರಣೆ ನೀಡುವ ಸೇವಾ ಸಂಘಟನೆಯಾಗಿದೆ.'
+                  : 'Established in 2023–24, Poorva Chhatra Parishat brings together alumni from our earliest 7th-standard batches and 12 SSLC batches to foster lifelong fellowship, career guidance for current high school & PU students, and Silver Jubilee community initiatives.'}
+              </p>
+            </div>
+
+            <div class="bg-forest-50 border border-forest-200 rounded-3xl p-6 space-y-3">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">
+                {lang === 'kn' ? 'ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳ ಸಾಧನೆ' : 'Alumni Spotlights'}
+              </div>
+              <div class="space-y-2.5 text-xs sm:text-sm text-slate-700">
+                <div class="bg-white rounded-xl p-3.5 border border-emerald-100">
+                  <div class="font-bold text-forest-900">Akshay Shastry</div>
+                  <div class="text-xs text-slate-600">Scientist-C, Space Mechanisms Division, Bellatrix Aerospace</div>
+                </div>
+                <div class="bg-white rounded-xl p-3.5 border border-emerald-100">
+                  <div class="font-bold text-forest-900">Shyam Pramod</div>
+                  <div class="text-xs text-slate-600">Rashtrotthana Tapas Scholar, NITK Surathkal</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-3">
+              <h2 class="font-heading text-lg font-bold text-forest-900">
+                {lang === 'kn' ? 'ಪರಿಷತ್ ಪದಾಧಿಕಾರಿಗಳು ಮತ್ತು ಸಮಿತಿ' : 'Association Core Committee'}
+              </h2>
+              {committee.length > 0 ? (
+                <div class="space-y-2.5">
+                  {committee.map((m) => (
+                    <div class="flex items-center gap-3 p-3 rounded-xl bg-cream border border-slate-200/80">
+                      <div class="w-10 h-10 rounded-full bg-forest-900 text-saffron-400 font-heading font-bold text-xs flex items-center justify-center shrink-0">
+                        {getTwoLetterInitials(m.name)}
+                      </div>
+                      <div class="min-w-0">
+                        <div class="text-[10px] font-extrabold uppercase tracking-wider text-saffron-700">{m.role}</div>
+                        <div class="font-bold text-sm text-forest-900 truncate">{m.name}</div>
+                        {(m.batch || m.city) && (
+                          <div class="text-[11px] text-slate-500 truncate">{[m.batch, m.city].filter(Boolean).join(' · ')}</div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p class="text-xs text-slate-500 leading-relaxed">
+                  {lang === 'kn'
+                    ? 'ಅಧ್ಯಕ್ಷರು, ಕಾರ್ಯದರ್ಶಿ, ಖಜಾಂಚಿ ಮತ್ತು ಕಾರ್ಯಕಾರಿ ಸಮಿತಿಯ ವಿವರಗಳನ್ನು ಆಡಳಿತ ವಿಭಾಗದಿಂದ ಪ್ರಕಟಿಸಲಾಗುವುದು.'
+                    : 'Office bearers (President, Secretary, Treasurer & Core Committee) can be published directly from Staff Admin → Alumni.'}
+                </p>
+              )}
+            </div>
           </div>
         </div>
-        <label class="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="whatsapp_opt_in" value="1" />
-          <span>Receive Silver Jubilee &amp; alumni updates on WhatsApp</span>
-        </label>
-        <label class="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="privacy_consent" value="1" required />
-          <span>I agree to the Jnanavahini Alumni Privacy Policy.</span>
-        </label>
-        <button type="submit" class="bg-forest-900 hover:bg-forest-800 text-white font-semibold px-6 py-2.5 rounded-lg">
-          {t(lang, 'alumni.submit')}
-        </button>
-      </form>
+      </div>
     </PublicLayout>,
   );
 });
@@ -2036,14 +2288,62 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
       meta={{ lang, title: t(lang, 'nav.campus_life'), description: t(lang, 'home.stat_meals'), pathWithoutLang: '/campus-life', siteUrl: getSiteUrl(c.env) }}
     >
       <div class="space-y-8">
-        <div>
-          <h1 class="font-heading text-3xl font-bold text-forest-900 mb-3">{t(lang, 'nav.campus_life')}</h1>
-          <p class="text-slate-700 leading-relaxed max-w-3xl">
-            {lang === 'kn'
-              ? 'ಪ್ರತಿದಿನ ಬೆಳಿಗ್ಗೆ 9:30ಕ್ಕೆ ಸಾಮೂಹಿಕ ಪ್ರಾರ್ಥನೆ (ಸರಸ್ವತಿ ವಂದನೆ, ಯೋಗ, ಪ್ರಾಣಾಯಾಮ, ಭಗವದ್ಗೀತೆ, ಚಿಂತನೆ), 20+ ವರ್ಷಗಳಿಂದ ಶೃಂಗೇರಿ ಶ್ರೀಮಠದ ಉಚಿತ ಶಾರದಾ ಪ್ರಸಾದ ಮಧ್ಯಾಹ್ನದ ಭೋಜನ, 30 ಕಂಪ್ಯೂಟರ್‌ಗಳ ಲ್ಯಾಬ್, ವಿಜ್ಞಾನ ಪ್ರಯೋಗಾಲಯಗಳು, ಸ್ಮಾರ್ಟ್ ಕ್ಲಾಸ್ ಹಾಗೂ ಪ್ರತಿ ವಾರ "ಪ್ರತಿಭಾ ಪ್ರದರ್ಶಿನಿ" ವೇದಿಕೆ ಕಾರ್ಯಕ್ರಮ.'
-              : 'Daily 9:30 AM start with a 30-minute morning prayer assembly (Saraswati Vandana, Yoga, Pranayama, Bhagavad Gita, Chintana), 20+ years of free Sharada Prasada mid-day meals by Sri Sharada Peetham (Sringeri), 30-computer lab, Science Labs, DigiLab/Smart Classrooms, weekly Prathibha Pradarshini stage-confidence programme (Wed High School, Thu Primary with parents as judges), Karate, Yoga, Ghosh, Bandset, Trekking, Balagokula, and Samarpana Nidhi.'}
-          </p>
-        </div>
+        <section class="grid lg:grid-cols-3 gap-6 items-stretch">
+          <div class="lg:col-span-2 bg-white rounded-3xl p-7 sm:p-8 border border-slate-200 shadow-sm flex flex-col justify-between gap-4">
+            <div>
+              <p class="text-xs font-bold uppercase tracking-wider text-saffron-700 mb-1">
+                {lang === 'kn' ? 'ಸಂಸ್ಕಾರ • ಕ್ರೀಡೆ • ಕಲೆ • ಸೇವೆ' : 'Samskara • Sports • Culture • Seva'}
+              </p>
+              <h1 class="font-heading text-3xl sm:text-4xl font-bold text-forest-900 mb-3">{t(lang, 'nav.campus_life')}</h1>
+              <p class="text-slate-700 text-sm sm:text-base leading-relaxed">
+                {lang === 'kn'
+                  ? 'ಪ್ರತಿದಿನ ಬೆಳಿಗ್ಗೆ 9:30ಕ್ಕೆ 30 ನಿಮಿಷಗಳ ಸಾಮೂಹಿಕ ಪ್ರಾರ್ಥನೆಯೊಂದಿಗೆ ಶಾಲಾ ದಿನ ಆರಂಭವಾಗುತ್ತದೆ. ಪಾಠದ ಜೊತೆಗೆ ಯೋಗ, ಕರಾಟೆ, ಘೋಷ್, ಚಾರಣ, ಪ್ರತಿಭಾ ಪ್ರದರ್ಶಿನಿ ಮತ್ತು ಶೃಂಗೇರಿ ಶ್ರೀಮಠದ ಉಚಿತ ಶಾರದಾ ಪ್ರಸಾದ ಭೋಜನ ವಿದ್ಯಾರ್ಥಿಗಳ ಸರ್ವಾಂಗೀಣ ಬೆಳವಣಿಗೆಗೆ ಪೂರಕವಾಗಿದೆ.'
+                  : 'Every campus day begins at 9:30 AM with a serene 30-minute prayer assembly. Beyond classroom excellence, students thrive through daily Yoga, Karate, weekly Prathibha Pradarshini stage showcases, trekking in the Malnad hills, and 20+ years of free Sharada Prasada mid-day meals.'}
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="px-3 py-1 rounded-full bg-forest-50 text-forest-900 text-xs font-semibold border border-forest-200">9:30 AM Morning Assembly</span>
+              <span class="px-3 py-1 rounded-full bg-saffron-50 text-saffron-700 text-xs font-semibold border border-saffron-100">Free Sharada Prasada</span>
+              <span class="px-3 py-1 rounded-full bg-emerald-50 text-forest-800 text-xs font-semibold border border-emerald-200">Weekly Prathibha Pradarshini</span>
+            </div>
+          </div>
+          <div class="bg-forest-900 text-white rounded-3xl p-6 sm:p-7 shadow-sm flex flex-col justify-between gap-4">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-saffron-400">
+                {lang === 'kn' ? 'ದೈನಂದಿನ ವಿಶೇಷತೆ' : 'Daily Campus Rhythm'}
+              </div>
+              <h2 class="font-heading text-xl font-bold mt-1">
+                {lang === 'kn' ? 'ಪಂಚಮುಖಿ ಜೀವನ ಶೈಲಿ' : 'Panchamukhi Campus Life'}
+              </h2>
+              <ul class="mt-3 space-y-2 text-xs text-forest-100">
+                <li>✓ {lang === 'kn' ? 'ಸರಸ್ವತಿ ವಂದನೆ, ಪ್ರಾಣಾಯಾಮ ಮತ್ತು ಭಗವದ್ಗೀತೆ' : 'Saraswati Vandana, Pranayama & Bhagavad Gita'}</li>
+                <li>✓ {lang === 'kn' ? '30 ಕಂಪ್ಯೂಟರ್ ಲ್ಯಾಬ್ ಮತ್ತು ಡಿಜಿಲ್ಯಾಬ್' : '30-Computer Lab, Science Labs & DigiLab'}</li>
+                <li>✓ {lang === 'kn' ? 'ಬುಧವಾರ (ಪ್ರೌಢ) & ಗುರುವಾರ (ಪ್ರಾಥಮಿಕ) ಪ್ರತಿಭಾ ಪ್ರದರ್ಶಿನಿ' : 'Wed (High School) & Thu (Primary) Stage Showcase'}</li>
+                <li>✓ {lang === 'kn' ? 'ಬಾಲಗೋಕುಲ, ಸಮರ್ಪಣ ನಿಧಿ ಮತ್ತು ಮಾತೃ ಮಂಡಳಿ' : 'Balagokula, Samarpana Nidhi & Matru Mandali'}</li>
+              </ul>
+            </div>
+            <a href={`/${lang}/admissions`} class="inline-flex items-center justify-center bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-4 py-2.5 rounded-xl">
+              {lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ಭೇಟಿ / ಪ್ರವೇಶಾತಿ →' : 'Visit Campus & Apply →'}
+            </a>
+          </div>
+        </section>
+
+        {/* 6 Campus Life Pillars */}
+        <section class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[
+            { enT: 'Morning Prayer & Yoga', knT: 'ಬೆಳಿಗ್ಗೆ ಪ್ರಾರ್ಥನೆ ಮತ್ತು ಯೋಗ', enD: '30-minute daily assembly with Saraswati Vandana, Yoga, Pranayama, Gita chanting, and Chintana reflections.', knD: 'ಸರಸ್ವತಿ ವಂದನೆ, ಯೋಗ, ಪ್ರಾಣಾಯಾಮ, ಭಗವದ್ಗೀತೆ ಮತ್ತು ಚಿಂತನೆಯೊಂದಿಗೆ ದಿನದ ಆರಂಭ.' },
+            { enT: 'Sharada Prasada (20+ Yrs)', knT: 'ಶಾರದಾ ಪ್ರಸಾದ (20+ ವರ್ಷ)', enD: 'Wholesome, free mid-day meals lovingly supported by Sri Sharada Peetham, Sringeri for all school children.', knD: 'ಶೃಂಗೇರಿ ಶ್ರೀ ಶಾರದಾ ಪೀಠದ ಸಹಕಾರದಿಂದ ಎಲ್ಲಾ ಮಕ್ಕಳಿಗೆ ಉಚಿತ ಮಧ್ಯಾಹ್ನದ ಭೋಜನ.' },
+            { enT: 'Prathibha Pradarshini', knT: 'ಪ್ರತಿಭಾ ಪ್ರದರ್ಶಿನಿ', enD: 'Weekly stage-confidence programme (Wed High School, Thu Primary) with parents invited as judges.', knD: 'ಪ್ರತಿ ವಾರ ಪೋಷಕರೇ ತೀರ್ಪುಗಾರರಾಗಿರುವ ವಿದ್ಯಾರ್ಥಿ ಪ್ರತಿಭಾ ಪ್ರದರ್ಶನ ವೇದಿಕೆ.' },
+            { enT: 'Labs, Library & DigiLab', knT: 'ಪ್ರಯೋಗಾಲಯ ಮತ್ತು ಗ್ರಂಥಾಲಯ', enD: '30-computer lab, dedicated Physics/Chemistry/Biology labs, smart classrooms, and rich bilingual library.', knD: '30 ಕಂಪ್ಯೂಟರ್ ಲ್ಯಾಬ್, ವಿಜ್ಞಾನ ಪ್ರಯೋಗಾಲಯಗಳು, ಸ್ಮಾರ್ಟ್ ತರಗತಿ ಮತ್ತು ಗ್ರಂಥಾಲಯ.' },
+            { enT: 'Sports, Karate & Trekking', knT: 'ಕ್ರೀಡೆ, ಕರಾಟೆ ಮತ್ತು ಚಾರಣ', enD: 'State-level athletics, Yoga, Chess, Taekwondo, Volleyball, Ghosh, Bandset, and Malnad nature treks.', knD: 'ರಾಜ್ಯ ಮಟ್ಟದ ಕ್ರೀಡೆ, ಯೋಗ, ಚೆಸ್, ಟೇಕ್ವಾಂಡೋ, ಘೋಷ್, ಬ್ಯಾಂಡ್‌ಸೆಟ್ ಮತ್ತು ಚಾರಣ.' },
+            { enT: 'Samarpana Nidhi & Seva', knT: 'ಸಮರ್ಪಣ ನಿಧಿ ಮತ್ತು ಸೇವೆ', enD: 'Students save small amounts in Samarpana Nidhi to support Navachetana Special Education and rural outreach.', knD: 'ನವಚೇತನ ವಿಶೇಷ ಮಕ್ಕಳ ಸೇವೆಗಾಗಿ ವಿದ್ಯಾರ್ಥಿಗಳೇ ಸಂಗ್ರಹಿಸುವ ಸಮರ್ಪಣ ನಿಧಿ.' },
+          ].map((p) => (
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+              <h2 class="font-heading font-bold text-forest-900 text-sm mb-1.5">{lang === 'kn' ? p.knT : p.enT}</h2>
+              <p class="text-xs text-slate-600 leading-relaxed">{lang === 'kn' ? p.knD : p.enD}</p>
+            </div>
+          ))}
+        </section>
 
         <section>
           <h2 class="font-heading text-2xl font-bold text-forest-900 mb-4">
@@ -2294,7 +2594,7 @@ publicRoutes.get('/:lang{(en|kn)}/contact', (c) => {
             ))}
           </div>
 
-          <p class="text-xs text-saffron-300 font-medium">
+          <p class="text-xs text-saffron-400 font-medium">
             ★ {lang === 'kn' ? 'SSLC ಪರೀಕ್ಷೆಯಲ್ಲಿ 95% ಕ್ಕಿಂತ ಹೆಚ್ಚು ಅಂಕ ಪಡೆದ ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಪಿಯು ಕಾಲೇಜು ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಲಭ್ಯ.' : 'Merit fee concession available for students scoring above 95% in 10th Board (SSLC) exams.'}
           </p>
         </section>

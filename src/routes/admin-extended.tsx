@@ -424,6 +424,9 @@ const SETTING_KEYS = [
   'stat_students',
   'stat_teaching_staff',
   'stat_support_staff',
+  'stat_alumni_total',
+  'stat_sslc_batches',
+  'stat_primary_batches',
   'pu_email',
   'pu_inquiry_contacts',
   'pu_merit_concession_note',
@@ -507,6 +510,21 @@ adminExtendedRoutes.get('/settings', requirePermission('settings:manage'), async
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">Support Staff</label>
               <input name="stat_support_staff" value={s.get('stat_support_staff') ?? '14'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Total Alumni Output</label>
+              <input name="stat_alumni_total" value={s.get('stat_alumni_total') ?? '350+'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">10th (SSLC) Passed-Out Batches</label>
+              <input name="stat_sslc_batches" value={s.get('stat_sslc_batches') ?? '12'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Early 7th Batches (Pre-High School)</label>
+              <input name="stat_primary_batches" value={s.get('stat_primary_batches') ?? '2'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
             </div>
           </div>
 
