@@ -11,6 +11,7 @@ import { publicRoutes } from './routes/public';
 import { adminRoutes } from './routes/admin';
 import { adminCrmRoutes } from './routes/admin-crm';
 import { formRoutes } from './routes/forms';
+import { chatRoutes } from './routes/chat';
 import { runScheduledPublishExpire } from './lib/content';
 import { anonymizeOldLeads } from './lib/crm';
 
@@ -40,6 +41,7 @@ app.get('/admin/', (c) => c.redirect(c.get('session') ? '/admin' : '/admin/login
 app.route('/admin', adminRoutes);
 app.route('/admin', adminCrmRoutes);
 app.route('/', formRoutes);
+app.route('/', chatRoutes);
 app.route('/', seoRoutes);
 app.route('/', mediaRoutes);
 app.route('/', publicRoutes);
