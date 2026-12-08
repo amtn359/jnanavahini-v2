@@ -51,6 +51,9 @@
 				"SITE_URL": "https://staging.jnanavahinikoppa.in",
 				"ENABLE_PAID_FEATURES": "false"
 			},
+			"ai": {
+				"binding": "AI"
+			},
 			"routes": [
 				{
 					"pattern": "staging.jnanavahinikoppa.in",
@@ -78,6 +81,9 @@
 				"ENVIRONMENT": "production",
 				"SITE_URL": "https://jnanavahinikoppa.in",
 				"ENABLE_PAID_FEATURES": "false"
+			},
+			"ai": {
+				"binding": "AI"
 			},
 			// Attach custom_domain route ONLY during Phase 8 cutover (human-executed via Git tag):
 			// "routes": [{ "pattern": "jnanavahinikoppa.in", "custom_domain": true }],

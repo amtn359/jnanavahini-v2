@@ -1,8 +1,15 @@
 import { Hono } from 'hono';
 import type { Env } from './env';
 import { SITE_CONFIG } from './config/site';
+import { securityHeaders } from './middleware/security-headers';
+import { csrfOriginGuard } from './middleware/csrf';
+import { attachSession, type AuthVariables } from './middleware/session';
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
+
+app.use('*', securityHeaders);
+app.use('*', csrfOriginGuard);
+app.use('/admin/*', attachSession);
 
 app.get('/api/health', (c) => {
   return c.json({
@@ -13,11 +20,19 @@ app.get('/api/health', (c) => {
   });
 });
 
+app.post('/admin/*', (c) => {
+  const session = c.get('session');
+  if (!session) return c.text('Unauthorized', 401);
+  return c.json({ ok: true });
+});
+
 app.get('/', (c) => {
   const acceptLang = c.req.header('Accept-Language') ?? '';
   const target = acceptLang.toLowerCase().includes('kn') ? '/kn/' : '/en/';
   return c.redirect(target, 302);
 });
+
+export { app };
 
 export default {
   fetch: app.fetch,
