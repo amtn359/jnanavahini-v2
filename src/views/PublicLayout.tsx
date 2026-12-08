@@ -123,6 +123,8 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, children }) =
             {raw(`(function(){var h=location.hash;if(h&&h.startsWith('#/')){var m={'#/puc':'/en/wings/puc','#/navachetana':'/en/wings/navachetana','#/admissions':'/en/admissions','#/donate':'/en/donate','#/events':'/en/events','#/about':'/en/about','#/contact':'/en/contact'};var t=m[h.toLowerCase()];if(t)location.replace(t);}})();`)}
           </script>
         ) : null}
+        <div id="jnanamitra-root" />
+        <script src="/assets/js/jnanamitra.js" defer />
       </body>
     </html>
   );
