@@ -18,6 +18,38 @@ function getSiteUrl(env: Env | undefined): string {
   return env?.SITE_URL || 'https://jnanavahinikoppa.in';
 }
 
+function todayIsoIst(): string {
+  const ist = new Date(Date.now() + 5.5 * 3600 * 1000);
+  return ist.toISOString().slice(0, 10);
+}
+
+function extractYouTubeId(rawUrl: string | undefined): string {
+  if (!rawUrl) return '';
+  const s = rawUrl.trim();
+  const patterns = [
+    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/live\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{11})/,
+  ];
+  for (const p of patterns) {
+    const m = s.match(p);
+    if (m && m[1]) return m[1];
+  }
+  return '';
+}
+
+// Live JSON Search API powering the global Ctrl+K Quick-Search Modal
+publicRoutes.get('/api/search', async (c) => {
+  const lang = parseLang(c.req.query('lang') ?? 'en');
+  const q = (c.req.query('q') ?? '').trim().slice(0, 100);
+  const db = c.env?.DB;
+  if (!db || !q) return c.json({ results: [] });
+  try {
+    const results = (await searchContent(db, q, lang)).slice(0, 8);
+    return c.json({ results });
+  } catch {
+    return c.json({ results: [] });
+  }
+});
+
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_KN = ['ಜನವರಿ', 'ಫೆಬ್ರವರಿ', 'ಮಾರ್ಚ್', 'ಏಪ್ರಿಲ್', 'ಮೇ', 'ಜೂನ್', 'ಜುಲೈ', 'ಆಗಸ್ಟ್', 'ಸೆಪ್ಟೆಂಬರ್', 'ಅಕ್ಟೋಬರ್', 'ನವೆಂಬರ್', 'ಡಿಸೆಂಬರ್'];
 
@@ -135,6 +167,7 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
       ).results ?? []
     : [];
 
+  const todayIst = todayIsoIst();
   const events = db
     ? (
         await db
@@ -142,13 +175,109 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
             `SELECT e.starts_at, e.location, ei.title, ei.description
              FROM events e
              JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-             WHERE e.status = 'published'
+             WHERE e.status = 'published' AND substr(e.starts_at, 1, 10) >= ?
              ORDER BY e.starts_at ASC LIMIT 4`,
           )
-          .bind(lang)
+          .bind(lang, todayIst)
           .all<Record<string, string>>()
       ).results ?? []
     : [];
+
+  let livestreamUrl = '';
+  let livestreamTitle =
+    lang === 'kn'
+      ? 'ರಜತ ಜ್ಞಾನ ಸಂಭ್ರಮ — ನೇರಪ್ರಸಾರ ಮತ್ತು ಕಾರ್ಯಕ್ರಮದ ವೀಡಿಯೊಗಳು'
+      : 'Rajatha Jnana Sambhrama — Live Stream & Event Videos';
+  let livestreamActive = false;
+  let homePhotos: Record<string, string>[] = [];
+  let homeVideos: Record<string, string>[] = [];
+
+  if (db) {
+    try {
+      const settingRows =
+        (
+          await db
+            .prepare("SELECT key, value FROM settings WHERE key IN ('livestream_url', 'livestream_title', 'livestream_active')")
+            .all<{ key: string; value: string }>()
+        ).results ?? [];
+      const sMap = new Map(settingRows.map((r) => [r.key, r.value]));
+      livestreamUrl = (sMap.get('livestream_url') ?? '').trim();
+      if (sMap.get('livestream_title')?.trim()) livestreamTitle = sMap.get('livestream_title')!.trim();
+      livestreamActive = sMap.get('livestream_active') === '1' && Boolean(livestreamUrl);
+    } catch {
+      // settings table may not exist in minimal unit test env
+    }
+    try {
+      homePhotos =
+        (
+          await db
+            .prepare(
+              `SELECT id, legacy_r2_key, caption_en, caption_kn
+               FROM media
+               WHERE kind = 'image' AND legacy_r2_key IS NOT NULL AND consent_status IN ('not_required', 'obtained')
+               ORDER BY created_at DESC LIMIT 6`,
+            )
+            .all<Record<string, string>>()
+        ).results ?? [];
+      homeVideos =
+        (
+          await db
+            .prepare(
+              `SELECT id, youtube_id, caption_en, caption_kn
+               FROM media
+               WHERE kind = 'youtube' AND youtube_id IS NOT NULL AND consent_status IN ('not_required', 'obtained')
+               ORDER BY created_at DESC LIMIT 6`,
+            )
+            .all<Record<string, string>>()
+        ).results ?? [];
+    } catch {
+      // media table may be absent in minimal test env
+    }
+  }
+
+  const liveYtId = extractYouTubeId(livestreamUrl);
+  const showcaseSlides: Array<{ img: string; title: string; subtitle: string; badge: string; fit: string }> = [
+    ...homePhotos.map((p) => ({
+      img: `/api/media/${p.legacy_r2_key}`,
+      title: (lang === 'kn' && p.caption_kn ? p.caption_kn : p.caption_en) || 'Jnanavahini Campus Highlights',
+      subtitle: lang === 'kn' ? 'ಇತ್ತೀಚಿನ ಕ್ಯಾಂಪಸ್ ಮತ್ತು ರಜತ ಮಹೋತ್ಸವದ ಕ್ಷಣಗಳು' : 'Recent Campus & Rajatha Jnana Sambhrama Moments',
+      badge: lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ಗ್ಯಾಲರಿ' : 'Live Campus Gallery',
+      fit: 'object-cover',
+    })),
+    {
+      img: lang === 'kn' ? '/assets/images/puc_results_2026_kn.jpg' : '/assets/images/puc_results_2026.jpg',
+      title:
+        lang === 'kn'
+          ? '2025–26ರ II PUC ಶೇ.100 ಫಲಿತಾಂಶ — 8 ಅತ್ಯುನ್ನತ ಶ್ರೇಣಿ, 3 ಪ್ರಥಮ ಶ್ರೇಣಿ'
+          : '100% II PUC Annual Result 2025–26 — 8 Distinctions, 3 First Class',
+      subtitle:
+        lang === 'kn'
+          ? 'ಕೊಪ್ಪ ತಾಲೂಕಿನಲ್ಲಿ ಶೇ.100 ಫಲಿತಾಂಶ ಪಡೆದ ಏಕಮಾತ್ರ ಪಿಯು ಕಾಲೇಜು.'
+          : 'The only PU College in Koppa Taluk with a 100% pass rate.',
+      badge: lang === 'kn' ? 'ಶೇ.100 ಫಲಿತಾಂಶ' : '100% Board Result',
+      fit: 'object-contain bg-slate-900',
+    },
+    {
+      img: '/assets/images/puc_campus_banner.jpg',
+      title:
+        lang === 'kn'
+          ? 'ಸುಸಜ್ಜಿತ ಪ್ರಯೋಗಾಲಯಗಳು, ಸ್ಮಾರ್ಟ್ ತರಗತಿಗಳು ಮತ್ತು 30 ಕಂಪ್ಯೂಟರ್ ಲ್ಯಾಬ್'
+          : 'Modern Science Labs, Smart Classrooms & 30-Computer Lab',
+      subtitle:
+        lang === 'kn'
+          ? 'PCMB, PCMC, EBCA ಜೊತೆಗೆ JEE / NEET / K-CET / CA & CS ತರಬೇತಿ.'
+          : 'Integrated JEE, NEET, K-CET, CA & CS Foundation coaching with separate hostels.',
+      badge: lang === 'kn' ? 'ಪಿಯುಸಿ ವಿಜ್ಞಾನ ಮತ್ತು ವಾಣಿಜ್ಯ' : 'PU College Facilities',
+      fit: 'object-contain bg-slate-900',
+    },
+    ...SPORTS_GALLERY.slice(0, 4).map((s) => ({
+      img: `/assets/images/${s.img}`,
+      title: s.title,
+      subtitle: lang === 'kn' ? 'ಜಿಲ್ಲಾ ಮತ್ತು ರಾಜ್ಯ ಮಟ್ಟದ ಕ್ರೀಡಾ ಸಾಧಕರು (2026–27)' : 'District & State-Level Sports Champions (2026–27)',
+      badge: lang === 'kn' ? 'ಕ್ರೀಡಾ ಸಾಧನೆ' : 'Sports Excellence',
+      fit: 'object-contain bg-slate-900',
+    })),
+  ];
 
   return c.html(
     <PublicLayout
@@ -162,6 +291,41 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
         siteUrl: getSiteUrl(c.env),
       }}
     >
+      {/* Pulsing Red WATCH LIVE Broadcast Banner (driven by Admin Settings) */}
+      {livestreamActive && livestreamUrl && (
+        <div class="bg-gradient-to-r from-red-700 via-red-600 to-amber-600 text-white border-b border-red-400/40">
+          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="inline-flex items-center gap-1.5 bg-white/15 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider shrink-0">
+                <span class="w-2 h-2 rounded-full bg-white animate-pulse" />
+                {lang === 'kn' ? 'ನೇರಪ್ರಸಾರ / ವೀಡಿಯೊ' : 'WATCH LIVE'}
+              </span>
+              <span class="text-xs sm:text-sm font-semibold truncate">{livestreamTitle}</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              {liveYtId ? (
+                <button
+                  type="button"
+                  data-video-modal-yt={liveYtId}
+                  data-video-title={livestreamTitle}
+                  class="inline-flex items-center gap-1.5 bg-white text-red-700 hover:bg-red-50 font-bold text-xs px-3.5 py-1.5 rounded-lg shadow-sm transition-colors cursor-pointer"
+                >
+                  ▶ {lang === 'kn' ? 'ಇಲ್ಲಿಯೇ ವೀಕ್ಷಿಸಿ' : 'Watch Here'}
+                </button>
+              ) : null}
+              <a
+                href={livestreamUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1.5 bg-black/25 hover:bg-black/35 text-white border border-white/30 font-bold text-xs px-3.5 py-1.5 rounded-lg transition-colors"
+              >
+                {lang === 'kn' ? 'YouTube ನಲ್ಲಿ ತೆರೆಯಿರಿ ↗' : 'Open Stream ↗'}
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Full-Bleed Crisp Campus Hero */}
       <section class="relative overflow-hidden bg-forest-900 text-white">
         <img
@@ -196,6 +360,13 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
               >
                 {t(lang, 'home.cta_donate')}
               </a>
+              <button
+                type="button"
+                data-ask-jnanamitra={lang === 'kn' ? '2026-27 ಪ್ರವೇಶಾತಿ, ಪಿಯುಸಿ ವಿಭಾಗಗಳು ಮತ್ತು ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಬಗ್ಗೆ ತಿಳಿಸಿ.' : 'Tell me about 2026-27 admissions, PUC streams, and fee concessions.'}
+                class="inline-flex items-center gap-2 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border border-emerald-300/40 backdrop-blur-md font-semibold text-sm px-5 py-3 rounded-xl transition-all cursor-pointer"
+              >
+                ✨ {lang === 'kn' ? 'ಜ್ಞಾನಮಿತ್ರ AI ಕೇಳಿ' : 'Ask JnanaMitra AI'}
+              </button>
             </div>
           </div>
         </div>
@@ -337,73 +508,173 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
                 {lang === 'kn' ? 'ಕ್ಯಾಲೆಂಡರ್ ಮತ್ತು .ics' : 'Calendar & .ics'}
               </a>
             </div>
-            <ul class="space-y-3">
-              {events.map((ev) => (
-                <li class="p-4 rounded-xl bg-cream border border-slate-200/80">
-                  <div class="text-[11px] font-bold text-saffron-700">{formatEventDate(ev.starts_at, lang)}</div>
-                  <div class="font-bold text-forest-900 mt-0.5">{ev.title}</div>
-                  <p class="text-xs text-slate-600 mt-1">{ev.description}</p>
-                </li>
-              ))}
-            </ul>
+            {events.length > 0 ? (
+              <ul class="space-y-3">
+                {events.map((ev) => (
+                  <li class="p-4 rounded-xl bg-cream border border-slate-200/80">
+                    <div class="text-[11px] font-bold text-saffron-700">{formatEventDate(ev.starts_at, lang)}</div>
+                    <div class="font-bold text-forest-900 mt-0.5">{ev.title}</div>
+                    <p class="text-xs text-slate-600 mt-1">{ev.description}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div class="p-5 rounded-xl bg-cream border border-slate-200/80 text-center space-y-2">
+                <p class="text-sm font-semibold text-forest-900">
+                  {lang === 'kn' ? 'ಮುಂಬರುವ ಕಾರ್ಯಕ್ರಮಗಳ ವೇಳಾಪಟ್ಟಿ ಶೀಘ್ರದಲ್ಲೇ ಪ್ರಕಟವಾಗಲಿದೆ.' : 'Upcoming campus events will be announced shortly.'}
+                </p>
+                <p class="text-xs text-slate-600">
+                  {lang === 'kn'
+                    ? 'ರಜತ ಜ್ಞಾನ ಸಂಭ್ರಮದ ಇತ್ತೀಚಿನ ಕಾರ್ಯಕ್ರಮಗಳ ವಿವರಗಳಿಗಾಗಿ ಕ್ಯಾಲೆಂಡರ್ ಪುಟವನ್ನು ನೋಡಿ.'
+                    : 'Browse our recent Rajatha Jnana Sambhrama highlights and completed events archive.'}
+                </p>
+                <a href={`/${lang}/events`} class="inline-block text-xs font-bold text-saffron-700 underline pt-1">
+                  {lang === 'kn' ? 'ಇತ್ತೀಚಿನ ಕಾರ್ಯಕ್ರಮಗಳನ್ನು ನೋಡಿ →' : 'View Recent Event Highlights →'}
+                </a>
+              </div>
+            )}
           </div>
         </section>
 
-        {/* Academic & Sports Excellence Showcase (Crisp Official Media Only) */}
+        {/* Interactive Campus, Silver Jubilee & Achievements Showcase Slideshow */}
         <section class="space-y-6">
           <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p class="text-xs font-bold uppercase tracking-wider text-saffron-700">100% Board Results &amp; State-Level Sports Champions</p>
+              <p class="text-xs font-bold uppercase tracking-wider text-saffron-700">
+                {lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ಗ್ಯಾಲರಿ • 100% ಫಲಿತಾಂಶ • ಕ್ರೀಡಾ ಸಾಧನೆಗಳು' : 'Campus Gallery • 100% Board Results • Sports Champions'}
+              </p>
               <h2 class="font-heading text-2xl sm:text-3xl font-bold text-forest-900 mt-1">
-                {lang === 'kn' ? 'ಶೈಕ್ಷಣಿಕ ಮತ್ತು ಕ್ರೀಡಾ ಸಾಧನೆಗಳು (2025–27)' : 'Academic & Sports Excellence (2025–27)'}
+                {lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ಮತ್ತು ರಜತ ಮಹೋತ್ಸವದ ಪ್ರದರ್ಶನ' : 'Campus & Silver Jubilee Showcase'}
               </h2>
             </div>
-            <a href={`/${lang}/results`} class="text-sm font-semibold text-forest-800 underline">
-              {lang === 'kn' ? 'ಎಲ್ಲಾ ಫಲಿತಾಂಶಗಳು →' : 'View all results →'}
-            </a>
+            <div class="flex items-center gap-4">
+              <a href={`/${lang}/campus-life`} class="text-sm font-semibold text-forest-800 underline">
+                {lang === 'kn' ? 'ಪೂರ್ಣ ಗ್ಯಾಲರಿ →' : 'Full Gallery →'}
+              </a>
+              <a href={`/${lang}/results`} class="text-sm font-semibold text-saffron-700 underline">
+                {lang === 'kn' ? 'ಫಲಿತಾಂಶಗಳು →' : 'Results →'}
+              </a>
+            </div>
           </div>
-          <div class="grid md:grid-cols-2 gap-6">
-            <figure class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
-              <img
-                src={lang === 'kn' ? '/assets/images/puc_results_2026_kn.jpg' : '/assets/images/puc_results_2026.jpg'}
-                alt="Jnanavahini PU College 100% 2nd PUC Result 2025-26"
-                loading="lazy"
-                class="w-full h-72 object-contain bg-slate-50"
-              />
-              <figcaption class="p-4 border-t border-slate-100">
-                <div class="font-bold text-forest-900 text-sm">
-                  {lang === 'kn' ? '2025–26ರ II PUC ಶೇ.100 ಫಲಿತಾಂಶ — 8 ಅತ್ಯುನ್ನತ ಶ್ರೇಣಿ, 3 ಪ್ರಥಮ ಶ್ರೇಣಿ' : '100% II PUC Annual Result 2025–26 — 8 Distinctions, 3 First Class'}
+
+          <div
+            data-slideshow="home"
+            class="relative rounded-3xl overflow-hidden bg-forest-950 border border-forest-800/40 shadow-xl"
+          >
+            <div class="relative aspect-[16/9] sm:aspect-[21/9] w-full overflow-hidden bg-slate-950">
+              {showcaseSlides.map((slide, idx) => (
+                <div
+                  data-slide={String(idx)}
+                  class={idx === 0 ? 'absolute inset-0 w-full h-full' : 'absolute inset-0 w-full h-full hidden'}
+                >
+                  <img
+                    src={slide.img}
+                    alt={slide.title}
+                    loading={idx === 0 ? 'eager' : 'lazy'}
+                    class={`w-full h-full ${slide.fit}`}
+                  />
+                  <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+                  <div class="absolute bottom-0 left-0 right-0 p-5 sm:p-8 text-white">
+                    <span class="inline-block text-[11px] font-bold uppercase tracking-wider bg-saffron-500 text-forest-950 px-3 py-0.5 rounded-full mb-2">
+                      {slide.badge}
+                    </span>
+                    <h3 class="font-heading text-lg sm:text-2xl font-bold leading-snug max-w-3xl">{slide.title}</h3>
+                    <p class="text-xs sm:text-sm text-white/85 mt-1 max-w-2xl">{slide.subtitle}</p>
+                  </div>
                 </div>
-                <p class="text-xs text-slate-600 mt-1">
-                  {lang === 'kn' ? 'ಕೊಪ್ಪ ತಾಲೂಕಿನಲ್ಲಿ ಶೇ.100 ಫಲಿತಾಂಶ ಪಡೆದ ಏಕಮಾತ್ರ ಪಿಯು ಕಾಲೇಜು.' : 'The only PU College in Koppa Taluk with a 100% pass rate.'}
-                </p>
-              </figcaption>
-            </figure>
-            <figure class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
-              <img
-                src="/assets/images/puc_campus_banner.jpg"
-                alt="Jnanavahini PU College Labs, Smart Classrooms and Campus"
-                loading="lazy"
-                class="w-full h-72 object-contain bg-slate-50"
-              />
-              <figcaption class="p-4 border-t border-slate-100">
-                <div class="font-bold text-forest-900 text-sm">
-                  {lang === 'kn' ? 'ಸುಸಜ್ಜಿತ ಪ್ರಯೋಗಾಲಯಗಳು, ಸ್ಮಾರ್ಟ್ ತರಗತಿಗಳು ಮತ್ತು 30 ಕಂಪ್ಯೂಟರ್ ಲ್ಯಾಬ್' : 'Modern Science Labs, Smart Classrooms & 30-Computer Lab'}
+              ))}
+            </div>
+
+            {/* Prev / Next Controls */}
+            <button
+              type="button"
+              data-slide-prev="1"
+              aria-label="Previous slide"
+              class="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 backdrop-blur-sm transition-colors cursor-pointer"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              data-slide-next="1"
+              aria-label="Next slide"
+              class="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 backdrop-blur-sm transition-colors cursor-pointer"
+            >
+              ›
+            </button>
+
+            {/* Bottom Dots & Counter Bar */}
+            <div class="bg-forest-950/95 px-5 py-3 flex items-center justify-between gap-4 border-t border-white/10">
+              <div class="flex items-center gap-1.5" role="tablist" aria-label="Slideshow navigation">
+                {showcaseSlides.map((_, idx) => (
+                  <button
+                    type="button"
+                    data-slide-dot={String(idx)}
+                    aria-label={`Slide ${idx + 1}`}
+                    aria-selected={idx === 0 ? 'true' : 'false'}
+                    class={`h-2.5 rounded-full transition-all cursor-pointer ${idx === 0 ? 'bg-saffron-400 w-7' : 'bg-white/50 w-2.5'}`}
+                  />
+                ))}
+              </div>
+              <span data-slide-counter="1" class="text-xs font-mono font-semibold text-forest-200">
+                1 / {showcaseSlides.length}
+              </span>
+            </div>
+          </div>
+
+          {/* Latest Event Videos & Livestreams Strip */}
+          {(homeVideos.length > 0 || livestreamUrl) && (
+            <div class="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200 shadow-sm space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p class="text-[11px] font-bold uppercase tracking-wider text-red-600">
+                    {lang === 'kn' ? 'ವೀಡಿಯೊ ಮತ್ತು ನೇರಪ್ರಸಾರ' : 'Videos & Livestreams'}
+                  </p>
+                  <h3 class="font-heading text-xl font-bold text-forest-900">
+                    {lang === 'kn' ? 'ರಜತ ಜ್ಞಾನ ಸಂಭ್ರಮ ಮತ್ತು ಕ್ಯಾಂಪಸ್ ವೀಡಿಯೊಗಳು' : 'Rajatha Jnana Sambhrama & Campus Videos'}
+                  </h3>
                 </div>
-                <p class="text-xs text-slate-600 mt-1">
-                  {lang === 'kn' ? 'PCMB, PCMC, EBAC ಜೊತೆಗೆ JEE / NEET / K-CET / CA & CS ತರಬೇತಿ.' : 'Integrated JEE, NEET, K-CET, CA & CS Foundation coaching with separate hostels.'}
-                </p>
-              </figcaption>
-            </figure>
-          </div>
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {SPORTS_GALLERY.slice(0, 4).map((item) => (
-              <figure class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
-                <img src={`/assets/images/${item.img}`} alt={item.title} loading="lazy" class="w-full h-64 object-contain bg-slate-50" />
-                <figcaption class="p-3 text-xs font-semibold text-forest-900 border-t border-slate-100">{item.title}</figcaption>
-              </figure>
-            ))}
-          </div>
+                {livestreamUrl && (
+                  <a
+                    href={livestreamUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-colors"
+                  >
+                    ▶ {lang === 'kn' ? 'ಎಲ್ಲಾ ನೇರಪ್ರಸಾರ ವೀಡಿಯೊಗಳು ↗' : 'Watch Live / Event Channel ↗'}
+                  </a>
+                )}
+              </div>
+              {homeVideos.length > 0 && (
+                <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {homeVideos.slice(0, 3).map((v) => {
+                    const vTitle = (lang === 'kn' && v.caption_kn ? v.caption_kn : v.caption_en) || 'Campus Video';
+                    return (
+                      <button
+                        type="button"
+                        data-video-modal-yt={v.youtube_id}
+                        data-video-title={vTitle}
+                        class="group text-left bg-slate-900 rounded-2xl overflow-hidden border border-slate-200 shadow-sm hover:shadow-md transition-all cursor-pointer"
+                      >
+                        <div class="relative aspect-video bg-slate-900 overflow-hidden">
+                          <img
+                            src={`https://i.ytimg.com/vi/${v.youtube_id}/hqdefault.jpg`}
+                            alt={vTitle}
+                            loading="lazy"
+                            class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 opacity-90"
+                          />
+                          <div class="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/40 transition-colors">
+                            <span class="w-12 h-12 rounded-full bg-red-600 text-white flex items-center justify-center text-lg shadow-lg">▶</span>
+                          </div>
+                        </div>
+                        <div class="p-3 bg-white text-xs font-bold text-forest-900 line-clamp-2">{vTitle}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Navachetana Free Special Education Spotlight */}
@@ -643,22 +914,38 @@ publicRoutes.get('/:lang{(en|kn)}/about', (c) => {
               <span class="text-xs font-bold bg-saffron-50 text-saffron-700 border border-saffron-200 px-3 py-1 rounded-full">Silver Jubilee</span>
             </div>
 
-            {/* True Vertical Connected Timeline matching v1 */}
-            <ol class="relative border-l-2 border-forest-200 ml-3 space-y-6">
-              {timeline.map((item) => (
-                <li class="pl-6 relative">
-                  <span class="absolute -left-[9px] top-1.5 w-4 h-4 rounded-full bg-forest-900 border-2 border-saffron-400" />
-                  <div class="flex flex-wrap items-center gap-2 mb-1">
-                    <span class="inline-block text-[11px] font-extrabold uppercase tracking-wider bg-forest-50 text-forest-900 border border-forest-200 px-2.5 py-0.5 rounded-md">
-                      {item.year}
-                    </span>
-                    <h3 class="font-heading font-bold text-forest-900 text-sm sm:text-base">
-                      {lang === 'kn' ? item.titleKn : item.titleEn}
-                    </h3>
+            {/* Elevated 25-Year Connected Milestone Timeline (v1-inspired gradient spine + glowing nodes) */}
+            <ol class="relative ml-3 sm:ml-4 space-y-6 before:content-[''] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-full before:bg-gradient-to-b before:from-forest-700 before:via-emerald-500 before:to-saffron-500">
+              {timeline.map((item, idx) => (
+                <li class="pl-7 sm:pl-9 relative group">
+                  <span
+                    class={`absolute -left-[9px] top-4 w-5 h-5 rounded-full flex items-center justify-center ring-4 ring-white shadow-sm transition-transform group-hover:scale-110 ${
+                      idx === timeline.length - 1
+                        ? 'bg-saffron-500 border-2 border-forest-900'
+                        : 'bg-forest-900 border-2 border-saffron-400'
+                    }`}
+                  >
+                    <span class="w-1.5 h-1.5 rounded-full bg-white" />
+                  </span>
+                  <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-cream via-white to-emerald-50/40 border border-slate-200/90 group-hover:border-forest-300 group-hover:shadow-md transition-all">
+                    <div class="flex flex-wrap items-center gap-2.5 mb-1.5">
+                      <span
+                        class={`inline-block text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
+                          idx === timeline.length - 1
+                            ? 'bg-saffron-500 text-forest-950'
+                            : 'bg-forest-900 text-saffron-300'
+                        }`}
+                      >
+                        {item.year}
+                      </span>
+                      <h3 class="font-heading font-bold text-forest-900 text-sm sm:text-base">
+                        {lang === 'kn' ? item.titleKn : item.titleEn}
+                      </h3>
+                    </div>
+                    <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                      {lang === 'kn' ? item.descKn : item.descEn}
+                    </p>
                   </div>
-                  <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    {lang === 'kn' ? item.descKn : item.descEn}
-                  </p>
                 </li>
               ))}
             </ol>
@@ -774,6 +1061,46 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
       ).results ?? []
     : [];
 
+  let facultyList: Array<{ name: string; role: string; qual: string; category: string }> = [];
+  if (db) {
+    try {
+      const rows =
+        (
+          await db
+            .prepare(
+              `SELECT p.category, COALESCE(pi.full_name, en.full_name) AS full_name,
+                      COALESCE(pi.designation, en.designation) AS designation,
+                      COALESCE(pi.qualification, en.qualification, '') AS qualification
+               FROM people p
+               LEFT JOIN people_i18n pi ON pi.person_id = p.id AND pi.lang = ?
+               LEFT JOIN people_i18n en ON en.person_id = p.id AND en.lang = 'en'
+               WHERE p.is_active = 1
+               ORDER BY p.sort_order ASC, full_name ASC`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? [];
+      facultyList = rows
+        .filter((r) => r.full_name)
+        .map((r) => ({
+          name: r.full_name ?? '',
+          role: r.designation || '',
+          qual: r.qualification || '',
+          category: (r.category || 'teaching').toLowerCase(),
+        }));
+    } catch {
+      // people table fallback
+    }
+  }
+  if (!facultyList.length) {
+    facultyList = LEADERSHIP_ROSTER.map((l) => ({
+      name: lang === 'kn' ? l.nameKn : l.nameEn,
+      role: lang === 'kn' ? l.roleKn : l.roleEn,
+      qual: '',
+      category: 'leadership',
+    }));
+  }
+
   return c.html(
     <PublicLayout
       nonce={c.get('cspNonce') ?? ''}
@@ -785,14 +1112,153 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
         siteUrl: getSiteUrl(c.env),
       }}
     >
-      <h1 class="font-heading text-3xl font-bold text-forest-900 mb-6">{t(lang, 'home.wings_heading')}</h1>
-      <div class="grid md:grid-cols-2 gap-6">
-        {wings.map((w) => (
-          <a href={`/${lang}/wings/${w.slug}`} class="bg-white p-6 rounded-2xl border border-slate-200 hover:border-forest-600 shadow-sm">
-            <h2 class="font-heading text-xl font-bold text-forest-900 mb-2">{w.name}</h2>
-            <p class="text-slate-700 text-sm leading-relaxed">{w.short_desc}</p>
-          </a>
-        ))}
+      <div class="space-y-12">
+        <div>
+          <p class="text-xs font-bold uppercase tracking-wider text-saffron-700 mb-1">
+            {lang === 'kn' ? 'ಶಿಶು ಮಂದಿರದಿಂದ ಪಿಯುಸಿವರೆಗೆ ಸಮಗ್ರ ಶಿಕ್ಷಣ' : 'Seamless Education from Pre-KG to PUC'}
+          </p>
+          <h1 class="font-heading text-3xl sm:text-4xl font-bold text-forest-900">{t(lang, 'home.wings_heading')}</h1>
+        </div>
+
+        {/* Interactive 5-Wing Explorer (v1-inspired dark forest showcase panel) */}
+        {wings.length > 0 && (
+          <section class="bg-forest-900 text-white rounded-3xl p-6 sm:p-8 shadow-lg border border-forest-800 space-y-6">
+            <div class="flex flex-wrap gap-2" role="tablist" aria-label="Educational Wings Explorer">
+              {wings.map((w, idx) => (
+                <button
+                  type="button"
+                  role="tab"
+                  data-wing-tab={w.slug}
+                  aria-selected={idx === 0 ? 'true' : 'false'}
+                  class={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    idx === 0
+                      ? 'bg-saffron-500 text-forest-950 shadow-sm'
+                      : 'bg-forest-800 text-forest-100 hover:bg-forest-700'
+                  }`}
+                >
+                  {w.name}
+                </button>
+              ))}
+            </div>
+
+            {wings.map((w, idx) => (
+              <div
+                data-wing-panel={w.slug}
+                class={`grid lg:grid-cols-3 gap-6 items-center bg-forest-950/60 rounded-2xl p-6 border border-white/10 ${
+                  idx === 0 ? '' : 'hidden'
+                }`}
+              >
+                <div class="lg:col-span-2 space-y-3">
+                  <h2 class="font-heading text-2xl font-bold text-white">{w.name}</h2>
+                  <p class="text-sm sm:text-base text-forest-100/90 leading-relaxed">{w.short_desc}</p>
+                  <div class="flex flex-wrap gap-3 pt-2">
+                    <a
+                      href={`/${lang}/wings/${w.slug}`}
+                      class="inline-flex items-center gap-1.5 bg-saffron-500 hover:bg-saffron-400 text-forest-950 font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl transition-colors"
+                    >
+                      {lang === 'kn' ? 'ಸಂಪೂರ್ಣ ವಿವರ ನೋಡಿ →' : 'Explore Wing Details →'}
+                    </a>
+                    <a
+                      href={`/${lang}/admissions`}
+                      class="inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 font-semibold text-xs sm:text-sm px-4 py-2.5 rounded-xl transition-colors"
+                    >
+                      {lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ ಅರ್ಜಿ' : 'Apply for Admission'}
+                    </a>
+                    <button
+                      type="button"
+                      data-ask-jnanamitra={`Tell me about ${w.name} at Jnanavahini Koppa, including syllabus, facilities, and admissions.`}
+                      class="inline-flex items-center gap-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border border-emerald-400/30 font-semibold text-xs sm:text-sm px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
+                    >
+                      ✨ {lang === 'kn' ? 'ಜ್ಞಾನಮಿತ್ರ ಕೇಳಿ' : 'Ask JnanaMitra'}
+                    </button>
+                  </div>
+                </div>
+                <div class="bg-forest-900/90 rounded-2xl p-5 border border-forest-700/60 space-y-2 text-xs text-forest-100">
+                  <div class="font-bold text-saffron-300 uppercase tracking-wider text-[11px]">
+                    {lang === 'kn' ? 'ಪ್ರಮುಖ ವಿಶೇಷತೆಗಳು' : 'Key Highlights'}
+                  </div>
+                  <ul class="space-y-1.5">
+                    <li>✓ {lang === 'kn' ? 'ವಿದ್ಯಾಭಾರತಿ ಪಂಚಮುಖಿ ಶಿಕ್ಷಣ ಪದ್ಧತಿ' : 'Vidya Bharati Panchamukhi Shikshana'}</li>
+                    <li>✓ {lang === 'kn' ? 'ಶೃಂಗೇರಿ ಶ್ರೀಮಠದ ಉಚಿತ ಶಾರದಾ ಪ್ರಸಾದ' : 'Free Sharada Prasada Mid-Day Meals'}</li>
+                    <li>✓ {lang === 'kn' ? 'ಸುಸಜ್ಜಿತ ಲ್ಯಾಬ್, ಯೋಗ ಮತ್ತು ಕ್ರೀಡಾ ತರಬೇತಿ' : 'Labs, Smart Classrooms, Yoga & Sports'}</li>
+                  </ul>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {/* Quick Overview Cards */}
+        <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {wings.map((w) => (
+            <a
+              href={`/${lang}/wings/${w.slug}`}
+              class="bg-white p-6 rounded-2xl border border-slate-200 hover:border-forest-600 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+            >
+              <div>
+                <h2 class="font-heading text-lg font-bold text-forest-900 mb-2">{w.name}</h2>
+                <p class="text-slate-600 text-sm leading-relaxed">{w.short_desc}</p>
+              </div>
+              <span class="text-xs font-bold text-saffron-700 mt-4 inline-block">
+                {lang === 'kn' ? 'ವಿವರ ನೋಡಿ →' : 'View curriculum & details →'}
+              </span>
+            </a>
+          ))}
+        </div>
+
+        {/* Live Faculty & Staff Directory (from D1) */}
+        <section class="space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p class="text-xs font-bold uppercase tracking-wider text-saffron-700">
+                {lang === 'kn' ? 'ನಮ್ಮ ಮಾರ್ಗದರ್ಶಕರು ಮತ್ತು ಶಿಕ್ಷಕ ವೃಂದ' : 'Our Mentors & Educators'}
+              </p>
+              <h2 class="font-heading text-2xl sm:text-3xl font-bold text-forest-900 mt-1">
+                {lang === 'kn' ? 'ಶಿಕ್ಷಕರು ಮತ್ತು ಸಿಬ್ಬಂದಿ ವಿವರ (Faculty & Staff Directory)' : 'Faculty & Staff Directory'}
+              </h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              {[
+                { key: 'all', en: 'All Staff', kn: 'ಎಲ್ಲರೂ' },
+                { key: 'teaching', en: 'Teaching', kn: 'ಶಿಕ್ಷಕರು' },
+                { key: 'leadership', en: 'Leadership', kn: 'ಆಡಳಿತ' },
+                { key: 'support', en: 'Support', kn: 'ಸಿಬ್ಬಂದಿ' },
+              ].map((f, idx) => (
+                <button
+                  type="button"
+                  data-faculty-filter={f.key}
+                  class={`px-3.5 py-1.5 rounded-full text-xs font-bold border border-slate-200 transition-colors cursor-pointer ${
+                    idx === 0 ? 'bg-forest-900 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {lang === 'kn' ? f.kn : f.en}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {facultyList.map((member) => (
+              <div
+                data-faculty-cat={member.category}
+                class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5"
+              >
+                <div class="w-10 h-10 rounded-full bg-forest-900 text-saffron-300 font-bold text-sm flex items-center justify-center shrink-0">
+                  {member.name.slice(0, 1).toUpperCase()}
+                </div>
+                <div class="min-w-0">
+                  <div class="font-bold text-forest-900 text-sm">{member.name}</div>
+                  <div class="text-xs text-slate-600 mt-0.5">{member.role}</div>
+                  {member.qual && (
+                    <span class="inline-block mt-1.5 text-[11px] font-semibold bg-emerald-50 text-forest-800 px-2 py-0.5 rounded-md border border-emerald-100">
+                      {member.qual}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </PublicLayout>,
   );
@@ -905,7 +1371,68 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
         </a>
       </div>
 
-      <div class="grid lg:grid-cols-5 gap-8 items-start">
+      {/* Smart PU Stream & 95%+ SSLC Fee Concession Finder (Zero-Latency Interactive Helper) */}
+      <section
+        id="stream-finder"
+        class="mb-8 bg-gradient-to-br from-forest-900 to-forest-950 text-white rounded-3xl p-6 sm:p-7 shadow-md border border-forest-800"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <span class="inline-block text-[11px] font-bold uppercase tracking-wider bg-saffron-500/20 text-saffron-200 border border-saffron-400/30 px-2.5 py-0.5 rounded-full mb-1.5">
+              ✨ {lang === 'kn' ? 'ಸ್ಮಾರ್ಟ್ ವಿಭಾಗ ಮತ್ತು ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಮಾರ್ಗದರ್ಶಿ' : 'Smart Stream & Fee Concession Finder'}
+            </span>
+            <h2 class="font-heading text-xl sm:text-2xl font-bold">
+              {lang === 'kn' ? 'ನಿಮ್ಮ ಮಗುವಿಗೆ ಸೂಕ್ತ ವಿಭಾಗವನ್ನು 10 ಸೆಕೆಂಡ್‌ನಲ್ಲಿ ತಿಳಿಯಿರಿ' : 'Find the Right Wing, PUC Stream & Merit Concession'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            data-ask-jnanamitra={lang === 'kn' ? 'ಪಿಯುಸಿ PCMB, PCMC, EBCA ಮತ್ತು 95%+ SSLC ಶುಲ್ಕ ರಿಯಾಯಿತಿ ವಿವರ ನೀಡಿ.' : 'Compare PUC PCMB, PCMC, and EBCA streams and explain the 95%+ SSLC fee concession.'}
+            class="text-xs font-bold bg-white/10 hover:bg-white/20 text-white border border-white/25 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+          >
+            ✨ {lang === 'kn' ? 'ಜ್ಞಾನಮಿತ್ರ AI ಸಲಹೆ ಪಡೆಯಿರಿ' : 'Ask JnanaMitra AI'}
+          </button>
+        </div>
+
+        <div class="grid sm:grid-cols-2 gap-4 mb-4">
+          <div>
+            <label for="sf-goal" class="block text-xs font-semibold text-forest-200 mb-1">
+              {lang === 'kn' ? 'ವಿದ್ಯಾರ್ಥಿಯ ಗುರಿ / ತರಗತಿ' : 'Student Goal / Stage'}
+            </label>
+            <select id="sf-goal" class="w-full bg-forest-800 border border-forest-600 text-white text-sm rounded-xl px-3 py-2.5">
+              <option value="neet">{lang === 'kn' ? 'PUC ವಿಜ್ಞಾನ — ವೈದ್ಯಕೀಯ / NEET / KCET (PCMB)' : 'PUC Science — Medical / NEET / KCET (PCMB)'}</option>
+              <option value="jee">{lang === 'kn' ? 'PUC ವಿಜ್ಞಾನ — ಇಂಜಿನಿಯರಿಂಗ್ / JEE / CS (PCMC)' : 'PUC Science — Engineering / JEE / Computer Science (PCMC)'}</option>
+              <option value="commerce">{lang === 'kn' ? 'PUC ವಾಣಿಜ್ಯ — CA / CS / ಬ್ಯಾಂಕಿಂಗ್ (EBCA)' : 'PUC Commerce — CA / CS / Banking (EBCA)'}</option>
+              <option value="school">{lang === 'kn' ? 'ಶಾಲಾ ಪ್ರವೇಶಾತಿ (ಶಿಶು ಮಂದಿರದಿಂದ 10ನೇ ತರಗತಿ)' : 'Nachiketha School (Pre-KG to 10th Standard)'}</option>
+              <option value="navachetana">{lang === 'kn' ? 'ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣ ಕೇಂದ್ರ (100% ಉಚಿತ)' : 'Navachetana Special Education Centre (100% Free)'}</option>
+            </select>
+          </div>
+          <div>
+            <label for="sf-score" class="block text-xs font-semibold text-forest-200 mb-1">
+              {lang === 'kn' ? 'SSLC ಅಂಕಗಳು (ಪಿಯುಸಿ ಅರ್ಜಿದಾರರಿಗೆ)' : 'SSLC Score (for PUC Applicants)'}
+            </label>
+            <select id="sf-score" class="w-full bg-forest-800 border border-forest-600 text-white text-sm rounded-xl px-3 py-2.5">
+              <option value="95plus">{lang === 'kn' ? '95% ಮತ್ತು ಅದಕ್ಕಿಂತ ಹೆಚ್ಚು (ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಅರ್ಹ)' : '95% & above (Merit Fee Concession Eligible)'}</option>
+              <option value="standard">{lang === 'kn' ? '95% ಕ್ಕಿಂತ ಕಡಿಮೆ / ಶಾಲಾ ಪ್ರವೇಶಾತಿ' : 'Below 95% / School Admission'}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-4 bg-white/10 rounded-2xl p-4 border border-white/15">
+          <p id="sf-result" class="text-sm text-saffron-100 font-medium leading-relaxed flex-1 min-w-[220px]">
+            Recommended: PUC Science — PCMB with integrated Day-1 NEET &amp; KCET coaching.
+          </p>
+          <button
+            type="button"
+            id="sf-prefill-btn"
+            class="bg-saffron-500 hover:bg-saffron-400 text-forest-950 font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-sm shrink-0 cursor-pointer"
+          >
+            {lang === 'kn' ? 'ಅರ್ಜಿಯಲ್ಲಿ ತುಂಬಿಸಿ ↓' : 'Pre-fill Inquiry Form ↓'}
+          </button>
+        </div>
+      </section>
+
+      <div id="admissions-form" class="grid lg:grid-cols-5 gap-8 items-start">
         <form method="post" action="/api/forms/admissions" class="lg:col-span-3 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <input type="hidden" name="lang" value={lang} />
           <input type="text" name="website_hp" tabindex={-1} autocomplete="off" class="hidden" aria-hidden="true" />
@@ -1233,6 +1760,7 @@ publicRoutes.get('/:lang{(en|kn)}/notices/:slug', async (c) => {
 publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
   const lang = parseLang(c.req.param('lang'));
   const db = c.env?.DB;
+  const todayIst = todayIsoIst();
   const events = db
     ? (
         await db
@@ -1262,17 +1790,66 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
       <div class="mb-6 bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
         <img src="/assets/images/silver_jubilee_banner.jpg" alt="Rajatha Jnana Sambhrama 2026-27" class="w-full max-h-60 object-cover" />
       </div>
-      <div class="space-y-4">
-        {events.map((ev) => (
-          <article class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <h2 class="text-lg font-bold text-forest-900">{ev.title}</h2>
-            <p class="text-xs text-saffron-700 font-semibold mt-1">
-              {formatEventDate(ev.starts_at, lang)} · {ev.location}
-            </p>
-            <p class="text-sm text-slate-700 mt-2">{ev.description}</p>
-          </article>
-        ))}
-      </div>
+      {(() => {
+        const upcoming = events.filter((ev) => (ev.starts_at ?? '').slice(0, 10) >= todayIst);
+        const past = events.filter((ev) => (ev.starts_at ?? '').slice(0, 10) < todayIst).reverse();
+        return (
+          <div class="space-y-10">
+            <section class="space-y-4">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                <h2 class="font-heading text-2xl font-bold text-forest-900">
+                  {lang === 'kn' ? 'ಮುಂಬರುವ ಕಾರ್ಯಕ್ರಮಗಳು' : 'Upcoming Events'}
+                </h2>
+              </div>
+              {upcoming.length > 0 ? (
+                <div class="space-y-4">
+                  {upcoming.map((ev) => (
+                    <article class="bg-white p-5 rounded-2xl border-l-4 border-l-emerald-600 border border-slate-200 shadow-sm">
+                      <h3 class="text-lg font-bold text-forest-900">{ev.title}</h3>
+                      <p class="text-xs text-saffron-700 font-semibold mt-1">
+                        {formatEventDate(ev.starts_at, lang)} · {ev.location}
+                      </p>
+                      <p class="text-sm text-slate-700 mt-2">{ev.description}</p>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div class="bg-cream p-6 rounded-2xl border border-slate-200 text-sm text-slate-600">
+                  {lang === 'kn'
+                    ? 'ಪ್ರಸ್ತುತ ಯಾವುದೇ ಮುಂಬರುವ ಕಾರ್ಯಕ್ರಮ ನಿಗದಿಯಾಗಿಲ್ಲ. ಕೆಳಗೆ ಇತ್ತೀಚಿನ ಪೂರ್ಣಗೊಂಡ ಕಾರ್ಯಕ್ರಮಗಳನ್ನು ವೀಕ್ಷಿಸಿ.'
+                    : 'No upcoming events scheduled yet. Explore our recent completed highlights below.'}
+                </div>
+              )}
+            </section>
+
+            {past.length > 0 && (
+              <section class="space-y-4">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-slate-400" />
+                  <h2 class="font-heading text-2xl font-bold text-slate-700">
+                    {lang === 'kn' ? 'ಇತ್ತೀಚಿನ ಪೂರ್ಣಗೊಂಡ ಕಾರ್ಯಕ್ರಮಗಳು (ದಾಖಲೆ)' : 'Recent & Completed Highlights'}
+                  </h2>
+                </div>
+                <div class="grid md:grid-cols-2 gap-4">
+                  {past.map((ev) => (
+                    <article class="bg-slate-50/90 p-5 rounded-2xl border border-slate-200/90">
+                      <span class="inline-block text-[10px] font-bold uppercase tracking-wider bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full mb-1.5">
+                        {lang === 'kn' ? 'ಪೂರ್ಣಗೊಂಡಿದೆ' : 'Completed'}
+                      </span>
+                      <h3 class="text-base font-bold text-forest-900">{ev.title}</h3>
+                      <p class="text-xs text-saffron-700 font-semibold mt-1">
+                        {formatEventDate(ev.starts_at, lang)} · {ev.location}
+                      </p>
+                      <p class="text-xs text-slate-600 mt-2 leading-relaxed">{ev.description}</p>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        );
+      })()}
     </PublicLayout>,
   );
 });
@@ -1397,21 +1974,62 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
         </section>
 
         {media.length > 0 ? (
-          <section>
-            <h2 class="font-heading text-2xl font-bold text-forest-900 mb-4">Campus Media Archive</h2>
-            <div class="grid md:grid-cols-3 gap-4">
-              {media.map((m) => (
-                <figure class="bg-white p-3 rounded-xl border border-slate-200">
-                  {m.kind === 'youtube' && m.youtube_id ? (
-                    <a href={`https://www.youtube-nocookie.com/embed/${m.youtube_id}`} rel="noopener noreferrer" class="block bg-forest-900 text-white p-6 rounded text-center font-semibold">
-                      ▶ Watch Video
-                    </a>
-                  ) : m.legacy_r2_key ? (
-                    <img src={`/api/media/${m.legacy_r2_key}`} alt={lang === 'kn' ? m.caption_kn : m.caption_en} loading="lazy" class="w-full h-44 object-cover rounded" />
-                  ) : null}
-                  <figcaption class="text-xs text-slate-700 mt-2">{lang === 'kn' && m.caption_kn ? m.caption_kn : m.caption_en}</figcaption>
-                </figure>
-              ))}
+          <section class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-heading text-2xl font-bold text-forest-900">
+                {lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ಫೋಟೋ ಮತ್ತು ವೀಡಿಯೊ ಗ್ಯಾಲರಿ' : 'Campus Photo & Video Gallery'}
+              </h2>
+              <div class="flex flex-wrap gap-2">
+                {[
+                  { key: 'all', en: 'All', kn: 'ಎಲ್ಲಾ' },
+                  { key: 'image', en: 'Photos', kn: 'ಫೋಟೋಗಳು' },
+                  { key: 'youtube', en: 'Videos', kn: 'ವೀಡಿಯೊಗಳು' },
+                ].map((f, idx) => (
+                  <button
+                    type="button"
+                    data-gallery-filter={f.key}
+                    class={`px-3.5 py-1.5 rounded-full text-xs font-bold border border-slate-200 transition-colors cursor-pointer ${
+                      idx === 0 ? 'bg-forest-900 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {lang === 'kn' ? f.kn : f.en}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {media.map((m) => {
+                const cap = (lang === 'kn' && m.caption_kn ? m.caption_kn : m.caption_en) || 'Jnanavahini Campus';
+                const kind = m.kind === 'youtube' ? 'youtube' : 'image';
+                return (
+                  <figure
+                    data-gallery-kind={kind}
+                    class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm hover:shadow-md transition-all"
+                  >
+                    {m.kind === 'youtube' && m.youtube_id ? (
+                      <button
+                        type="button"
+                        data-video-modal-yt={m.youtube_id}
+                        data-video-title={cap}
+                        class="group relative block w-full aspect-video bg-slate-900 overflow-hidden cursor-pointer"
+                      >
+                        <img
+                          src={`https://i.ytimg.com/vi/${m.youtube_id}/hqdefault.jpg`}
+                          alt={cap}
+                          loading="lazy"
+                          class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <div class="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/40">
+                          <span class="w-12 h-12 rounded-full bg-red-600 text-white flex items-center justify-center text-lg shadow-lg">▶</span>
+                        </div>
+                      </button>
+                    ) : m.legacy_r2_key ? (
+                      <img src={`/api/media/${m.legacy_r2_key}`} alt={cap} loading="lazy" class="w-full h-56 object-cover" />
+                    ) : null}
+                    <figcaption class="p-3.5 text-xs font-semibold text-forest-900 border-t border-slate-100">{cap}</figcaption>
+                  </figure>
+                );
+              })}
             </div>
           </section>
         ) : null}

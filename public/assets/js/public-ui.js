@@ -1,0 +1,373 @@
+/* Jnanavahini Public Site Interactive UI (Slideshow, Ctrl+K Search Modal, Wing Explorer, Video Lightbox, Stream Finder) — CSP-safe */
+(function () {
+  'use strict';
+
+  var lang = (document.documentElement && document.documentElement.lang) === 'kn' ? 'kn' : 'en';
+
+  // -------------------------------------------------------------------------
+  // 1. Campus & Silver Jubilee Showcase Slideshow
+  // -------------------------------------------------------------------------
+  document.querySelectorAll('[data-slideshow]').forEach(function (root) {
+    var slides = Array.from(root.querySelectorAll('[data-slide]'));
+    var dots = Array.from(root.querySelectorAll('[data-slide-dot]'));
+    var counter = root.querySelector('[data-slide-counter]');
+    var prevBtn = root.querySelector('[data-slide-prev]');
+    var nextBtn = root.querySelector('[data-slide-next]');
+    if (slides.length <= 1) return;
+
+    var idx = 0;
+    var timer = null;
+    var touchStartX = 0;
+
+    function show(n) {
+      idx = (n + slides.length) % slides.length;
+      slides.forEach(function (s, i) {
+        if (i === idx) {
+          s.classList.remove('hidden');
+        } else {
+          s.classList.add('hidden');
+        }
+      });
+      dots.forEach(function (d, i) {
+        d.setAttribute('aria-selected', i === idx ? 'true' : 'false');
+        if (i === idx) {
+          d.classList.add('bg-saffron-400', 'w-7');
+          d.classList.remove('bg-white/50', 'w-2.5');
+        } else {
+          d.classList.remove('bg-saffron-400', 'w-7');
+          d.classList.add('bg-white/50', 'w-2.5');
+        }
+      });
+      if (counter) counter.textContent = (idx + 1) + ' / ' + slides.length;
+    }
+
+    function startAuto() {
+      stopAuto();
+      timer = setInterval(function () { show(idx + 1); }, 5200);
+    }
+    function stopAuto() {
+      if (timer) { clearInterval(timer); timer = null; }
+    }
+
+    if (prevBtn) prevBtn.addEventListener('click', function () { show(idx - 1); startAuto(); });
+    if (nextBtn) nextBtn.addEventListener('click', function () { show(idx + 1); startAuto(); });
+    dots.forEach(function (d, i) {
+      d.addEventListener('click', function () { show(i); startAuto(); });
+    });
+
+    root.addEventListener('mouseenter', stopAuto);
+    root.addEventListener('mouseleave', startAuto);
+    root.addEventListener('touchstart', function (e) {
+      if (e.touches && e.touches[0]) touchStartX = e.touches[0].clientX;
+    }, { passive: true });
+    root.addEventListener('touchend', function (e) {
+      if (!e.changedTouches || !e.changedTouches[0]) return;
+      var dx = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(dx) > 40) {
+        show(dx < 0 ? idx + 1 : idx - 1);
+        startAuto();
+      }
+    }, { passive: true });
+
+    show(0);
+    startAuto();
+  });
+
+  // -------------------------------------------------------------------------
+  // 2. YouTube / Video Lightbox Modal
+  // -------------------------------------------------------------------------
+  var vidModal = document.getElementById('video-lightbox-modal');
+  var vidFrame = document.getElementById('video-lightbox-frame');
+  var vidTitle = document.getElementById('video-lightbox-title');
+  var vidClose = document.getElementById('video-lightbox-close');
+
+  function closeVideoModal() {
+    if (!vidModal) return;
+    vidModal.classList.add('hidden');
+    if (vidFrame) vidFrame.src = '';
+  }
+
+  document.addEventListener('click', function (e) {
+    var trigger = e.target.closest('[data-video-modal-yt]');
+    if (!trigger || !vidModal || !vidFrame) return;
+    e.preventDefault();
+    var ytId = trigger.getAttribute('data-video-modal-yt') || '';
+    var title = trigger.getAttribute('data-video-title') || 'Campus Video';
+    if (!ytId) return;
+    if (vidTitle) vidTitle.textContent = title;
+    vidFrame.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(ytId) + '?autoplay=1&rel=0';
+    vidModal.classList.remove('hidden');
+  });
+
+  if (vidClose) vidClose.addEventListener('click', closeVideoModal);
+  if (vidModal) {
+    vidModal.addEventListener('click', function (e) {
+      if (e.target === vidModal) closeVideoModal();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Interactive 5-Wing Explorer Tabs (/wings)
+  // -------------------------------------------------------------------------
+  var wingTabs = Array.from(document.querySelectorAll('[data-wing-tab]'));
+  var wingPanels = Array.from(document.querySelectorAll('[data-wing-panel]'));
+  if (wingTabs.length && wingPanels.length) {
+    function selectWing(slug) {
+      wingTabs.forEach(function (t) {
+        var active = t.getAttribute('data-wing-tab') === slug;
+        t.setAttribute('aria-selected', active ? 'true' : 'false');
+        if (active) {
+          t.classList.add('bg-saffron-500', 'text-forest-950', 'shadow-sm');
+          t.classList.remove('bg-forest-800', 'text-forest-100', 'hover:bg-forest-700');
+        } else {
+          t.classList.remove('bg-saffron-500', 'text-forest-950', 'shadow-sm');
+          t.classList.add('bg-forest-800', 'text-forest-100', 'hover:bg-forest-700');
+        }
+      });
+      wingPanels.forEach(function (p) {
+        if (p.getAttribute('data-wing-panel') === slug) {
+          p.classList.remove('hidden');
+        } else {
+          p.classList.add('hidden');
+        }
+      });
+    }
+    wingTabs.forEach(function (t) {
+      t.addEventListener('click', function () {
+        selectWing(t.getAttribute('data-wing-tab'));
+      });
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. Faculty & Gallery Category Filter Pills
+  // -------------------------------------------------------------------------
+  function wireFilter(btnAttr, itemAttr) {
+    var btns = Array.from(document.querySelectorAll('[' + btnAttr + ']'));
+    var items = Array.from(document.querySelectorAll('[' + itemAttr + ']'));
+    if (!btns.length || !items.length) return;
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        var val = b.getAttribute(btnAttr) || 'all';
+        btns.forEach(function (x) {
+          var on = x === b;
+          x.classList.toggle('bg-forest-900', on);
+          x.classList.toggle('text-white', on);
+          x.classList.toggle('bg-white', !on);
+          x.classList.toggle('text-slate-700', !on);
+        });
+        items.forEach(function (it) {
+          var cat = it.getAttribute(itemAttr) || '';
+          it.classList.toggle('hidden', val !== 'all' && cat !== val);
+        });
+      });
+    });
+  }
+  wireFilter('data-faculty-filter', 'data-faculty-cat');
+  wireFilter('data-gallery-filter', 'data-gallery-kind');
+
+  // -------------------------------------------------------------------------
+  // 5. Smart PU Stream & Fee Concession Finder (/admissions)
+  // -------------------------------------------------------------------------
+  var finder = document.getElementById('stream-finder');
+  if (finder) {
+    var goalEl = document.getElementById('sf-goal');
+    var scoreEl = document.getElementById('sf-score');
+    var resultEl = document.getElementById('sf-result');
+    var prefillBtn = document.getElementById('sf-prefill-btn');
+    var lastWing = 'puc';
+
+    function updateFinder() {
+      var goal = goalEl ? goalEl.value : 'neet';
+      var score = scoreEl ? scoreEl.value : '95plus';
+      var recEn = '';
+      var recKn = '';
+      if (goal === 'neet') {
+        lastWing = 'puc';
+        recEn = 'Recommended: PUC Science — PCMB with integrated Day-1 NEET & KCET coaching.';
+        recKn = 'ಶಿಫಾರಸು: ಪಿಯುಸಿ ವಿಜ್ಞಾನ — PCMB ಮತ್ತು ಮೊದಲ ದಿನದಿಂದಲೇ NEET ಹಾಗೂ KCET ತರಬೇತಿ.';
+      } else if (goal === 'jee') {
+        lastWing = 'puc';
+        recEn = 'Recommended: PUC Science — PCMC with integrated JEE, KCET & 30-Computer Lab access.';
+        recKn = 'ಶಿಫಾರಸು: ಪಿಯುಸಿ ವಿಜ್ಞಾನ — PCMC ಮತ್ತು JEE, KCET ಹಾಗೂ 30-ಕಂಪ್ಯೂಟರ್ ಲ್ಯಾಬ್ ಸೌಲಭ್ಯ.';
+      } else if (goal === 'commerce') {
+        lastWing = 'puc';
+        recEn = 'Recommended: PUC Commerce — EBCA with integrated CA/CS Foundation & Banking Exam coaching.';
+        recKn = 'ಶಿಫಾರಸು: ಪಿಯುಸಿ ವಾಣಿಜ್ಯ — EBCA ಮತ್ತು CA/CS ಫೌಂಡೇಶನ್ ಹಾಗೂ ಬ್ಯಾಂಕಿಂಗ್ ತರಬೇತಿ.';
+      } else if (goal === 'school') {
+        lastWing = 'high-school';
+        recEn = 'Recommended: Nachiketha School (Pre-KG to 10th) — 12-year 100% SSLC streak & free Sharada Prasada mid-day meals.';
+        recKn = 'ಶಿಫಾರಸು: ನಚಿಕೇತ ಶಾಲೆ (ಶಿಶು ಮಂದಿರದಿಂದ 10ನೇ ತರಗತಿ) — 12 ವರ್ಷ 100% SSLC ಫಲಿತಾಂಶ ಮತ್ತು ಉಚಿತ ಶಾರದಾ ಪ್ರಸಾದ.';
+      } else {
+        lastWing = 'navachetana';
+        recEn = 'Recommended: Navachetana Special Education Centre — 100% FREE IEP, speech therapy & physiotherapy.';
+        recKn = 'ಶಿಫಾರಸು: ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣ ಕೇಂದ್ರ — 100% ಉಚಿತ IEP, ವಾಕ್ ಚಿಕಿತ್ಸೆ ಮತ್ತು ಫಿಸಿಯೋಥೆರಪಿ.';
+      }
+
+      if (lastWing === 'puc' && score === '95plus') {
+        recEn += ' Eligible for 95%+ SSLC Merit Fee Concession! Separate PU Boys & Girls Hostels available.';
+        recKn += ' 95%+ SSLC ಮೆರಿಟ್ ಶುಲ್ಕ ರಿಯಾಯಿತಿಗೆ ಅರ್ಹರು! ಪ್ರತ್ಯೇಕ ಪಿಯು ಹಾಸ್ಟೆಲ್ ಲಭ್ಯವಿದೆ.';
+      }
+      if (resultEl) resultEl.textContent = lang === 'kn' ? recKn : recEn;
+    }
+
+    if (goalEl) goalEl.addEventListener('change', updateFinder);
+    if (scoreEl) scoreEl.addEventListener('change', updateFinder);
+    if (prefillBtn) {
+      prefillBtn.addEventListener('click', function () {
+        var wingSelect = document.querySelector('select[name="wing_slug"]');
+        if (wingSelect) wingSelect.value = lastWing;
+        var formEl = document.getElementById('admissions-form');
+        if (formEl) formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+    updateFinder();
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. Contextual "Ask JnanaMitra" Triggers
+  // -------------------------------------------------------------------------
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-ask-jnanamitra]');
+    if (!btn) return;
+    e.preventDefault();
+    var q = btn.getAttribute('data-ask-jnanamitra') || '';
+    if (q) {
+      window.dispatchEvent(new CustomEvent('jnanamitra:ask', { detail: { question: q } }));
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 7. Global Ctrl+K Quick-Search Modal
+  // -------------------------------------------------------------------------
+  var searchModal = document.getElementById('quick-search-modal');
+  var searchInput = document.getElementById('quick-search-input');
+  var searchResults = document.getElementById('quick-search-results');
+  var searchClose = document.getElementById('quick-search-close');
+  var searchTimer = null;
+
+  var staticPages = [
+    { title: lang === 'kn' ? 'ಮುಖಪುಟ — ಸಾಧನೆಗಳು ಮತ್ತು ಸೂಚನೆಗಳು' : 'Home — Impact Metrics & Live Notices', desc: '742+ students, 12 yrs 100% SSLC, Silver Jubilee updates', url: '/' + lang + '/' },
+    { title: lang === 'kn' ? 'ನಮ್ಮ ಬಗ್ಗೆ — 25 ವರ್ಷಗಳ ಪಯಣ (2002–2026)' : 'About & 25-Year Journey (2002–2026)', desc: 'Vidya Bharati, Panchamukhi philosophy, Seva Vahini Trust & Trustees', url: '/' + lang + '/about' },
+    { title: lang === 'kn' ? 'ಶೈಕ್ಷಣಿಕ ವಿಭಾಗಗಳು (ಶಿಶು ಮಂದಿರದಿಂದ ಪಿಯುಸಿ)' : 'Institutions & Five Educational Wings', desc: 'Shishu Mandira, Primary, High School, PU College (PCMB/PCMC/EBCA), Navachetana', url: '/' + lang + '/wings' },
+    { title: lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ 2026–27 ಮತ್ತು ಅರ್ಜಿ' : 'Admissions 2026–27 & Online Inquiry Form', desc: 'Pre-KG to PUC, NEET/JEE/CA coaching, rural bus & hostel inquiry', url: '/' + lang + '/admissions' },
+    { title: lang === 'kn' ? 'ದೇಣಿಗೆ — 80G / 12A / CSR ಮತ್ತು ಬ್ಯಾಂಕ್ ವಿವರ' : 'Donate — 80G / 12A / CSR & Bank Details', desc: 'Karnataka Bank & Indian Bank accounts, ₹5 Cr Silver Jubilee Vision', url: '/' + lang + '/donate' },
+    { title: lang === 'kn' ? 'ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳು (ಪೂರ್ವಛಾತ್ರ ಪರಿಷತ್)' : 'Poorvachatra Parishat (Alumni Network)', desc: 'Alumni spotlights & Silver Jubilee registration form', url: '/' + lang + '/alumni' },
+    { title: lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ಜೀವನ, ಫೋಟೋ ಮತ್ತು ವೀಡಿಯೊ ಗ್ಯಾಲರಿ' : 'Campus Life, Events & Photo/Video Gallery', desc: 'Sharada Prasada, sports, yoga, upcoming & past highlights', url: '/' + lang + '/campus-life' },
+    { title: lang === 'kn' ? 'ಸಂಪರ್ಕಿಸಿ, ಇಮೇಲ್ ಮತ್ತು ಗೂಗಲ್ ಮ್ಯಾಪ್' : 'Contact, Emails & Interactive Koppa Campus Map', desc: 'Kalidasa Road, Koppa – 577126 · PU & School Office contacts', url: '/' + lang + '/contact' },
+  ];
+
+  function renderSearchList(items) {
+    if (!searchResults) return;
+    searchResults.innerHTML = '';
+    if (!items.length) {
+      var empty = document.createElement('div');
+      empty.className = 'p-6 text-center text-xs text-slate-500';
+      empty.textContent = lang === 'kn' ? 'ಯಾವುದೇ ಫಲಿತಾಂಶ ಕಂಡುಬಂದಿಲ್ಲ.' : 'No matching pages or notices found.';
+      searchResults.appendChild(empty);
+      return;
+    }
+    items.forEach(function (it) {
+      var a = document.createElement('a');
+      a.href = it.url;
+      a.className = 'flex items-center justify-between gap-3 px-4 py-3 rounded-xl hover:bg-emerald-50/80 transition-colors border border-transparent hover:border-emerald-100';
+      var left = document.createElement('div');
+      left.className = 'min-w-0';
+      var t = document.createElement('div');
+      t.className = 'text-sm font-semibold text-forest-900 truncate';
+      t.textContent = it.title;
+      var d = document.createElement('div');
+      d.className = 'text-xs text-slate-500 truncate mt-0.5';
+      d.textContent = it.desc || '';
+      left.appendChild(t);
+      left.appendChild(d);
+      var arr = document.createElement('span');
+      arr.className = 'text-xs text-slate-400 shrink-0';
+      arr.textContent = '↵';
+      a.appendChild(left);
+      a.appendChild(arr);
+      searchResults.appendChild(a);
+    });
+  }
+
+  function openSearchModal() {
+    if (!searchModal) return;
+    searchModal.classList.remove('hidden');
+    renderSearchList(staticPages);
+    if (searchInput) {
+      searchInput.value = '';
+      setTimeout(function () { searchInput.focus(); }, 20);
+    }
+  }
+
+  function closeSearchModal() {
+    if (!searchModal) return;
+    searchModal.classList.add('hidden');
+  }
+
+  function runSearch(q) {
+    var clean = (q || '').trim().toLowerCase();
+    if (!clean) {
+      renderSearchList(staticPages);
+      return;
+    }
+    var local = staticPages.filter(function (p) {
+      return p.title.toLowerCase().indexOf(clean) !== -1 || p.desc.toLowerCase().indexOf(clean) !== -1;
+    });
+    renderSearchList(local);
+
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      fetch('/api/search?lang=' + lang + '&q=' + encodeURIComponent(clean))
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          var apiHits = (data && data.results ? data.results : []).map(function (r) {
+            return { title: r.title, desc: r.snippet || r.entityType || '', url: r.url };
+          });
+          var merged = local.concat(apiHits.filter(function (h) {
+            return !local.some(function (l) { return l.url === h.url; });
+          }));
+          renderSearchList(merged.slice(0, 10));
+        })
+        .catch(function () {});
+    }, 180);
+  }
+
+  document.addEventListener('click', function (e) {
+    var openBtn = e.target.closest('[data-open-search]');
+    if (openBtn && searchModal) {
+      e.preventDefault();
+      openSearchModal();
+      return;
+    }
+    var chip = e.target.closest('[data-search-chip]');
+    if (chip && searchInput) {
+      var term = chip.getAttribute('data-search-chip') || '';
+      searchInput.value = term;
+      runSearch(term);
+      searchInput.focus();
+    }
+  });
+
+  if (searchInput) {
+    searchInput.addEventListener('input', function () { runSearch(searchInput.value); });
+  }
+  if (searchClose) searchClose.addEventListener('click', closeSearchModal);
+  if (searchModal) {
+    searchModal.addEventListener('click', function (e) {
+      if (e.target === searchModal) closeSearchModal();
+    });
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (searchModal) {
+        e.preventDefault();
+        openSearchModal();
+      }
+    } else if (e.key === 'Escape') {
+      closeSearchModal();
+      closeVideoModal();
+    }
+  });
+})();

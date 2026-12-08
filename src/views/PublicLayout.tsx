@@ -85,6 +85,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
             <div class="flex items-center gap-2 sm:gap-3 shrink-0">
               <a
                 href={`/${lang}/search`}
+                data-open-search="1"
                 class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-forest-800 hover:bg-forest-700 text-forest-100 border border-forest-700/80 text-[11px] font-medium transition-colors"
               >
                 <svg class="w-3.5 h-3.5 text-saffron-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -235,7 +236,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
 
         <script nonce={nonce}>
           {raw(
-            `(function(){document.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();location.href='/${lang}/search';}});${
+            `(function(){${
               cleanPath === '/'
                 ? "var h=location.hash;if(h&&h.startsWith('#/')){var m={'#/puc':'/en/wings/puc','#/navachetana':'/en/wings/navachetana','#/admissions':'/en/admissions','#/donate':'/en/donate','#/events':'/en/events','#/about':'/en/about','#/contact':'/en/contact'};var t=m[h.toLowerCase()];if(t)location.replace(t);}"
                 : ''
@@ -245,6 +246,92 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         <div id="jnanamitra-root" />
         <script src="/assets/js/jnanamitra.js" defer />
         <script src="/assets/js/analytics-beacon.js" defer />
+        {/* Global Ctrl+K Quick-Search Modal (v1 Signature) */}
+        <div
+          id="quick-search-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quick Search"
+          class="hidden fixed inset-0 z-50 bg-forest-950/60 backdrop-blur-sm p-4 sm:p-8 flex items-start justify-center pt-16 sm:pt-24"
+        >
+          <div class="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200">
+              <svg class="w-5 h-5 text-forest-800 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              <input
+                id="quick-search-input"
+                type="search"
+                placeholder={lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ, ಪಿಯು ಕಾಲೇಜು, 80G ದೇಣಿಗೆ, ಸೂಚನೆಗಳನ್ನು ಹುಡುಕಿ...' : 'Search admissions, PU College, NEET/JEE, 80G bank details, notices...'}
+                class="flex-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              />
+              <button
+                id="quick-search-close"
+                type="button"
+                class="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-mono text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                Esc
+              </button>
+            </div>
+            <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-100">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                {lang === 'kn' ? 'ಜನಪ್ರಿಯ ಹುಡುಕಾಟಗಳು' : 'POPULAR QUICK SEARCHES'}
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                {[
+                  { label: lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ 2026–27' : 'Admissions 2026–27', q: 'Admissions', cls: 'bg-emerald-50 text-forest-900 border-emerald-200' },
+                  { label: lang === 'kn' ? 'ಪಿಯು ಕಾಲೇಜು (NEET/JEE/CA)' : 'PU College (NEET/JEE/CA)', q: 'PU College', cls: 'bg-emerald-50 text-forest-900 border-emerald-200' },
+                  { label: lang === 'kn' ? '80G ದೇಣಿಗೆ ಮತ್ತು ಬ್ಯಾಂಕ್' : '80G Donation & Bank', q: '80G', cls: 'bg-amber-50 text-amber-900 border-amber-200' },
+                  { label: lang === 'kn' ? 'ಬೆಳ್ಳಿ ಭವನ / ರಜತ ಮಹೋತ್ಸವ' : 'Silver Jubilee / Belli Bhavana', q: 'Silver Jubilee', cls: 'bg-amber-50 text-amber-900 border-amber-200' },
+                  { label: lang === 'kn' ? 'ನವಚೇತನ (ಉಚಿತ)' : 'Navachetana', q: 'Navachetana', cls: 'bg-slate-100 text-slate-800 border-slate-200' },
+                  { label: lang === 'kn' ? 'ಗೂಗಲ್ ಮ್ಯಾಪ್ ಮತ್ತು ಸಂಪರ್ಕ' : 'Campus Map & Contact', q: 'Contact', cls: 'bg-slate-100 text-slate-800 border-slate-200' },
+                ].map((chip) => (
+                  <button
+                    type="button"
+                    data-search-chip={chip.q}
+                    class={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer hover:opacity-85 ${chip.cls}`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div id="quick-search-results" class="max-h-80 overflow-y-auto p-2 space-y-1" />
+          </div>
+        </div>
+
+        {/* YouTube / Event Video Lightbox Modal */}
+        <div
+          id="video-lightbox-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Campus Video Player"
+          class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm p-4 flex items-center justify-center"
+        >
+          <div class="w-full max-w-4xl bg-forest-950 rounded-2xl overflow-hidden border border-forest-800 shadow-2xl">
+            <div class="px-4 py-3 flex items-center justify-between border-b border-forest-800">
+              <h3 id="video-lightbox-title" class="text-sm font-bold text-white truncate" />
+              <button
+                id="video-lightbox-close"
+                type="button"
+                class="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+              >
+                Close ✕
+              </button>
+            </div>
+            <div class="aspect-video bg-black">
+              <iframe
+                id="video-lightbox-frame"
+                title="Campus Event Video"
+                class="w-full h-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowfullscreen
+              />
+            </div>
+          </div>
+        </div>
+
+        <script src="/assets/js/public-ui.js" defer />
       </body>
     </html>
   );

@@ -238,4 +238,15 @@
 
     input.focus();
   });
+
+  window.addEventListener('jnanamitra:ask', function (ev) {
+    var q = ev && ev.detail && ev.detail.question ? String(ev.detail.question).trim() : '';
+    if (!q) return;
+    if (panel.classList.contains('hidden')) {
+      panel.classList.remove('hidden');
+      fab.setAttribute('aria-expanded', 'true');
+    }
+    input.value = q;
+    sendQuery(q);
+  });
 })();
