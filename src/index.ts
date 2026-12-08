@@ -9,7 +9,10 @@ import { seoRoutes } from './routes/seo';
 import { mediaRoutes } from './routes/media';
 import { publicRoutes } from './routes/public';
 import { adminRoutes } from './routes/admin';
+import { adminCrmRoutes } from './routes/admin-crm';
+import { formRoutes } from './routes/forms';
 import { runScheduledPublishExpire } from './lib/content';
+import { anonymizeOldLeads } from './lib/crm';
 
 const app = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
@@ -34,8 +37,9 @@ app.get('/', (c) => {
 });
 
 app.get('/admin/', (c) => c.redirect(c.get('session') ? '/admin' : '/admin/login', 302));
-
 app.route('/admin', adminRoutes);
+app.route('/admin', adminCrmRoutes);
+app.route('/', formRoutes);
 app.route('/', seoRoutes);
 app.route('/', mediaRoutes);
 app.route('/', publicRoutes);
@@ -45,8 +49,11 @@ export { app };
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext) {
-    if (controller.cron === '*/15 * * * *' && env.DB) {
+    if (!env.DB) return;
+    if (controller.cron === '*/15 * * * *') {
       await runScheduledPublishExpire(env.DB);
+    } else if (controller.cron === '30 18 * * *') {
+      await anonymizeOldLeads(env.DB, 24);
     }
   },
 } satisfies ExportedHandler<Env>;
