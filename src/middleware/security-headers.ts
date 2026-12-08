@@ -30,4 +30,10 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  // Prevent search engines from indexing staging deployments
+  const envName = (c.env as { ENVIRONMENT?: string } | undefined)?.ENVIRONMENT;
+  if (envName === 'staging') {
+    c.header('X-Robots-Tag', 'noindex, nofollow');
+  }
 };

@@ -195,7 +195,7 @@
         recEn = 'Recommended: PUC Commerce — EBCA with integrated CA/CS Foundation & Banking Exam coaching.';
         recKn = 'ಶಿಫಾರಸು: ಪಿಯುಸಿ ವಾಣಿಜ್ಯ — EBCA ಮತ್ತು CA/CS ಫೌಂಡೇಶನ್ ಹಾಗೂ ಬ್ಯಾಂಕಿಂಗ್ ತರಬೇತಿ.';
       } else if (goal === 'school') {
-        lastWing = 'high-school';
+        lastWing = 'highschool';
         recEn = 'Recommended: Nachiketha School (Pre-KG to 10th) — 12-year 100% SSLC streak & free Sharada Prasada mid-day meals.';
         recKn = 'ಶಿಫಾರಸು: ನಚಿಕೇತ ಶಾಲೆ (ಶಿಶು ಮಂದಿರದಿಂದ 10ನೇ ತರಗತಿ) — 12 ವರ್ಷ 100% SSLC ಫಲಿತಾಂಶ ಮತ್ತು ಉಚಿತ ಶಾರದಾ ಪ್ರಸಾದ.';
       } else {
@@ -368,6 +368,7 @@
     } else if (e.key === 'Escape') {
       closeSearchModal();
       closeVideoModal();
+      if (typeof closeMobileDrawer === 'function') closeMobileDrawer();
     }
   });
 
@@ -382,10 +383,10 @@
       scrollRevealEls.forEach(function (el) {
         if (isScrolled) {
           el.classList.remove('hidden');
-          el.classList.add('inline-flex');
+          el.classList.add('hidden', 'lg:inline-flex');
         } else {
           el.classList.add('hidden');
-          el.classList.remove('inline-flex');
+          el.classList.remove('lg:inline-flex');
         }
       });
       if (stickyNav) {
@@ -408,4 +409,75 @@
       }, { passive: true });
     }
   }
+
+  // -------------------------------------------------------------------------
+  // 9. Mobile Slide-Over Navigation Drawer
+  // -------------------------------------------------------------------------
+  var mobileDrawer = document.getElementById('mobile-nav-drawer');
+  var mobileOpenBtn = document.getElementById('mobile-menu-open');
+  var mobileCloseBtn = document.getElementById('mobile-menu-close');
+
+  function openMobileDrawer() {
+    if (!mobileDrawer) return;
+    mobileDrawer.classList.remove('hidden');
+    if (mobileOpenBtn) mobileOpenBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeMobileDrawer() {
+    if (!mobileDrawer) return;
+    mobileDrawer.classList.add('hidden');
+    if (mobileOpenBtn) mobileOpenBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  if (mobileOpenBtn) mobileOpenBtn.addEventListener('click', openMobileDrawer);
+  if (mobileCloseBtn) mobileCloseBtn.addEventListener('click', closeMobileDrawer);
+  if (mobileDrawer) {
+    mobileDrawer.addEventListener('click', function (e) {
+      if (e.target === mobileDrawer) closeMobileDrawer();
+      var searchTrigger = e.target.closest('[data-open-search]');
+      if (searchTrigger) closeMobileDrawer();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 10. 1-Click Copy Buttons (Donate Account / IFSC)
+  // -------------------------------------------------------------------------
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-copy-text]');
+    if (!btn) return;
+    var text = btn.getAttribute('data-copy-text') || '';
+    if (!text) return;
+    var orig = btn.getAttribute('data-orig-label') || btn.textContent || 'Copy';
+    btn.setAttribute('data-orig-label', orig);
+    var doneLabel = lang === 'kn' ? 'ನಕಲಿಸಲಾಗಿದೆ ✓' : 'Copied ✓';
+
+    function showDone() {
+      btn.textContent = doneLabel;
+      setTimeout(function () { btn.textContent = orig; }, 1800);
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(showDone).catch(function () {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.className = 'sr-only';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        document.body.removeChild(ta);
+        showDone();
+      });
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.className = 'sr-only';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      document.body.removeChild(ta);
+      showDone();
+    }
+  });
 })();

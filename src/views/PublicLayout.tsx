@@ -64,7 +64,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </script>
         ))}
       </head>
-      <body class="bg-cream text-slate-900 antialiased min-h-screen flex flex-col selection:bg-saffron-100 selection:text-forest-900">
+      <body class="bg-cream text-slate-900 antialiased min-h-screen flex flex-col pb-16 lg:pb-0 selection:bg-saffron-100 selection:text-forest-900">
         <a
           href="#main-content"
           class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 bg-forest-900 text-white px-4 py-2 rounded z-50"
@@ -161,10 +161,38 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </div>
         </header>
 
-        {/* Tier 2: Centered Sticky Navigation Bar — transforms into v1 compact brand+search+lang+donate bar on scroll */}
+        {/* Tier 2: Sticky Navigation Bar — Mobile Hamburger + Compact Brand + Donate, Desktop Full Nav */}
         <div id="sticky-nav" class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs transition-shadow">
-          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3 overflow-x-auto">
-            {/* Compact Brand revealed when scrolled past masthead */}
+          <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-3">
+            {/* Mobile Hamburger Button (44x44px tap target) */}
+            <div class="flex items-center gap-2 lg:hidden min-w-0">
+              <button
+                id="mobile-menu-open"
+                type="button"
+                aria-label={lang === 'kn' ? 'ಮೆನು ತೆರೆಯಿರಿ' : 'Open navigation menu'}
+                aria-expanded="false"
+                aria-controls="mobile-nav-drawer"
+                class="inline-flex items-center justify-center w-11 h-11 rounded-xl border border-slate-200 bg-slate-50 hover:bg-forest-50 text-forest-900 transition-colors cursor-pointer shrink-0"
+              >
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="4" x2="20" y1="6" y2="6" />
+                  <line x1="4" x2="20" y1="12" y2="12" />
+                  <line x1="4" x2="20" y1="18" y2="18" />
+                </svg>
+              </button>
+              <a href={`/${lang}/`} class="inline-flex items-center gap-2 min-w-0">
+                <img
+                  src="/assets/images/logo.jpg"
+                  alt="Jnanavahini Emblem"
+                  class="w-7 h-7 rounded-lg object-cover border border-saffron-400/70 shrink-0"
+                />
+                <span class="font-heading font-bold text-forest-900 text-sm truncate">
+                  {lang === 'kn' ? 'ಜ್ಞಾನವಾಹಿನಿ, ಕೊಪ್ಪ' : 'Jnanavahini, Koppa'}
+                </span>
+              </a>
+            </div>
+
+            {/* Compact Desktop Brand revealed when scrolled past masthead */}
             <a
               href={`/${lang}/`}
               data-scroll-show="1"
@@ -180,7 +208,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
               </span>
             </a>
 
-            <nav aria-label="Main navigation" class="flex items-center justify-center gap-0.5 xl:gap-1.5 text-[13px] font-medium text-slate-700 h-full mx-auto">
+            <nav aria-label="Main navigation" class="hidden lg:flex items-center justify-center gap-0.5 xl:gap-1.5 text-[13px] font-medium text-slate-700 h-full mx-auto">
               {navItems.map((item) => {
                 const isActive = cleanPath === item.path || (item.path !== '/' && cleanPath.startsWith(item.path));
                 return (
@@ -194,7 +222,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
               })}
             </nav>
 
-            {/* Right Controls: Search + Language Toggle (revealed on scroll) + Donate (80G) */}
+            {/* Right Controls: Search + Language Toggle (revealed on scroll) + Donate (80G) always visible */}
             <div class="flex items-center gap-2 shrink-0">
               <button
                 type="button"
@@ -218,12 +246,90 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
               </a>
               <a
                 href={`/${lang}/donate`}
-                class="hidden sm:inline-flex items-center gap-1.5 bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-3.5 py-2 rounded-xl shadow-sm transition-colors shrink-0"
+                class="inline-flex items-center gap-1.5 bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-3 sm:px-3.5 py-2 rounded-xl shadow-sm transition-colors shrink-0"
               >
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
                 </svg>
                 <span>{lang === 'kn' ? 'ದೇಣಿಗೆ (80G)' : 'Donate (80G)'}</span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        {/* Mobile Slide-Over Navigation Drawer */}
+        <div
+          id="mobile-nav-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'kn' ? 'ಮೊಬೈಲ್ ಮೆನು' : 'Mobile Navigation'}
+          class="hidden fixed inset-0 z-50 lg:hidden bg-forest-950/60 backdrop-blur-sm"
+        >
+          <div class="w-80 max-w-[86vw] h-full bg-white shadow-2xl flex flex-col overflow-y-auto">
+            <div class="bg-forest-900 text-white px-4 py-4 flex items-center justify-between border-b-2 border-saffron-500">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <img src="/assets/images/logo.jpg" alt="Jnanavahini Emblem" class="w-9 h-9 rounded-xl object-cover border border-saffron-400/70 shrink-0" />
+                <div class="min-w-0">
+                  <div class="font-heading font-bold text-sm truncate">{lang === 'kn' ? 'ಜ್ಞಾನವಾಹಿನಿ, ಕೊಪ್ಪ' : 'Jnanavahini, Koppa'}</div>
+                  <div class="text-[10px] text-saffron-400">॥ ವಿದ್ಯಾ ಹೃದ್ಯಾ ಸದಾ ಭವೇತ್ ॥</div>
+                </div>
+              </div>
+              <button
+                id="mobile-menu-close"
+                type="button"
+                aria-label={lang === 'kn' ? 'ಮೆನು ಮುಚ್ಚಿ' : 'Close navigation menu'}
+                class="w-11 h-11 inline-flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <nav aria-label="Mobile menu links" class="p-3 space-y-1 flex-1">
+              {navItems.map((item) => {
+                const isActive = cleanPath === item.path || (item.path !== '/' && cleanPath.startsWith(item.path));
+                return (
+                  <a
+                    href={item.href}
+                    class={`flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold transition-colors ${
+                      isActive ? 'bg-forest-900 text-saffron-400' : 'text-slate-800 hover:bg-forest-50'
+                    }`}
+                  >
+                    <span>{t(lang, item.key)}</span>
+                    <span class="text-xs opacity-60">→</span>
+                  </a>
+                );
+              })}
+
+              <div class="pt-3 mt-3 border-t border-slate-200 grid grid-cols-2 gap-1.5 text-xs">
+                <a href={`/${lang}/notices`} class="px-3 py-2.5 rounded-lg bg-cream text-forest-900 font-semibold hover:bg-forest-50">{t(lang, 'nav.notices')}</a>
+                <a href={`/${lang}/events`} class="px-3 py-2.5 rounded-lg bg-cream text-forest-900 font-semibold hover:bg-forest-50">{t(lang, 'nav.events')}</a>
+                <a href={`/${lang}/results`} class="px-3 py-2.5 rounded-lg bg-cream text-forest-900 font-semibold hover:bg-forest-50">{t(lang, 'nav.results')}</a>
+                <a href={`/${lang}/faculty`} class="px-3 py-2.5 rounded-lg bg-cream text-forest-900 font-semibold hover:bg-forest-50">{t(lang, 'nav.faculty')}</a>
+              </div>
+            </nav>
+
+            <div class="p-4 border-t border-slate-200 bg-cream space-y-2.5">
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-open-search="1"
+                  class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-forest-900 cursor-pointer"
+                >
+                  🔍 {t(lang, 'nav.search')}
+                </button>
+                <a
+                  href={`/${altLang}${cleanPath === '/' ? '/' : cleanPath}`}
+                  hreflang={altLang}
+                  class="px-3.5 py-2.5 rounded-xl bg-forest-900 text-saffron-400 text-xs font-bold"
+                >
+                  {altLang === 'kn' ? 'ಕನ್ನಡ' : 'English'}
+                </a>
+              </div>
+              <a
+                href="/admin/login"
+                class="block text-center text-xs font-semibold text-slate-600 hover:text-forest-900 py-1.5"
+              >
+                🔒 {lang === 'kn' ? 'ಸಿಬ್ಬಂದಿ ಆಡ್ಮಿನ್ ಲಾಗಿನ್' : 'Staff Admin Login'}
               </a>
             </div>
           </div>
@@ -274,6 +380,64 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </div>
         </footer>
 
+        {/* Mobile Bottom Tab Bar (restores v1 quick-thumb navigation on phones) */}
+        <nav
+          aria-label={lang === 'kn' ? 'ಮೊಬೈಲ್ ತ್ವರಿತ ನ್ಯಾವಿಗೇಷನ್' : 'Mobile quick navigation'}
+          class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg"
+        >
+          <div class="grid grid-cols-5">
+            {[
+              { href: `/${lang}/`, path: '/', label: lang === 'kn' ? 'ಮುಖಪುಟ' : 'Home', icon: 'home' },
+              { href: `/${lang}/wings`, path: '/wings', label: lang === 'kn' ? 'ವಿಭಾಗಗಳು' : 'Wings', icon: 'wings' },
+              { href: `/${lang}/campus-life`, path: '/campus-life', label: lang === 'kn' ? 'ಗ್ಯಾಲರಿ' : 'Gallery', icon: 'gallery' },
+              { href: `/${lang}/admissions`, path: '/admissions', label: lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ' : 'Admissions', icon: 'admissions' },
+              { href: `/${lang}/donate`, path: '/donate', label: lang === 'kn' ? 'ದೇಣಿಗೆ' : 'Donate', icon: 'donate' },
+            ].map((tab) => {
+              const active = cleanPath === tab.path || (tab.path !== '/' && cleanPath.startsWith(tab.path));
+              return (
+                <a
+                  href={tab.href}
+                  class={`flex flex-col items-center justify-center min-h-[56px] py-1.5 text-[10px] font-bold transition-colors ${
+                    active ? 'text-forest-900 bg-forest-50/80 border-t-2 border-saffron-500' : 'text-slate-600 hover:text-forest-900'
+                  }`}
+                >
+                  {tab.icon === 'home' && (
+                    <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                      <polyline points="9 22 9 12 15 12 15 22" />
+                    </svg>
+                  )}
+                  {tab.icon === 'wings' && (
+                    <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                      <path d="M6 12v5c3 3 9 3 12 0v-5" />
+                    </svg>
+                  )}
+                  {tab.icon === 'gallery' && (
+                    <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+                      <circle cx="9" cy="9" r="2" />
+                      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+                    </svg>
+                  )}
+                  {tab.icon === 'admissions' && (
+                    <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                      <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+                    </svg>
+                  )}
+                  {tab.icon === 'donate' && (
+                    <svg class="w-5 h-5 mb-0.5 text-saffron-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+                    </svg>
+                  )}
+                  <span>{tab.label}</span>
+                </a>
+              );
+            })}
+          </div>
+        </nav>
+
         <script nonce={nonce}>
           {raw(
             `(function(){${
@@ -322,7 +486,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
                   { label: lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ 2026–27' : 'Admissions 2026–27', q: 'Admissions', cls: 'bg-emerald-50 text-forest-900 border-emerald-200' },
                   { label: lang === 'kn' ? 'ಪಿಯು ಕಾಲೇಜು (NEET/JEE/CA)' : 'PU College (NEET/JEE/CA)', q: 'PU College', cls: 'bg-emerald-50 text-forest-900 border-emerald-200' },
                   { label: lang === 'kn' ? '80G ದೇಣಿಗೆ ಮತ್ತು ಬ್ಯಾಂಕ್' : '80G Donation & Bank', q: '80G', cls: 'bg-amber-50 text-amber-900 border-amber-200' },
-                  { label: lang === 'kn' ? 'ಬೆಳ್ಳಿ ಭವನ / ರಜತ ಮಹೋತ್ಸವ' : 'Silver Jubilee / Belli Bhavana', q: 'Silver Jubilee', cls: 'bg-amber-50 text-amber-900 border-amber-200' },
+                  { label: lang === 'kn' ? 'ರಜತ ಭವನ / ರಜತ ಮಹೋತ್ಸವ' : 'Silver Jubilee / Rajatha Bhavana', q: 'Silver Jubilee', cls: 'bg-amber-50 text-amber-900 border-amber-200' },
                   { label: lang === 'kn' ? 'ನವಚೇತನ (ಉಚಿತ)' : 'Navachetana', q: 'Navachetana', cls: 'bg-slate-100 text-slate-800 border-slate-200' },
                   { label: lang === 'kn' ? 'ಗೂಗಲ್ ಮ್ಯಾಪ್ ಮತ್ತು ಸಂಪರ್ಕ' : 'Campus Map & Contact', q: 'Contact', cls: 'bg-slate-100 text-slate-800 border-slate-200' },
                 ].map((chip) => (

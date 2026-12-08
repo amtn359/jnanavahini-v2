@@ -145,11 +145,105 @@ formRoutes.post('/api/forms/alumni', async (c) => {
     >
       <div class="bg-white p-8 rounded-xl border border-forest-600 max-w-xl mx-auto">
         <h1 class="text-2xl font-bold text-forest-900 mb-3">
-          {lang === 'kn' ? 'ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳ ಬಳಗಕ್ಕೆ ಸ್ವಾಗತ!' : 'Welcome to the Jnanavahini Alumni Network!'}
+          {lang === 'kn' ? 'ಪೂರ್ವಛಾತ್ರ ಪರಿಷತ್ ಬಳಗಕ್ಕೆ ಸ್ವಾಗತ!' : 'Welcome to Poorvachatra Parishat!'}
         </h1>
         <p class="text-slate-700">
-          Thank you, <strong>{d.full_name}</strong> (Batch {d.batch_year}). Your record has been saved for Silver Jubilee updates.
+          {lang === 'kn' ? (
+            <>
+              ಧನ್ಯವಾದಗಳು, <strong>{d.full_name}</strong> (ಬ್ಯಾಚ್ {d.batch_year}). ರಜತ ಮಹೋತ್ಸವದ ಮಾಹಿತಿಗಾಗಿ ನಿಮ್ಮ ವಿವರವನ್ನು ದಾಖಲಿಸಲಾಗಿದೆ.
+            </>
+          ) : (
+            <>
+              Thank you, <strong>{d.full_name}</strong> (Batch {d.batch_year}). Your record has been saved for Silver Jubilee updates.
+            </>
+          )}
         </p>
+      </div>
+    </PublicLayout>,
+    201,
+  );
+});
+
+formRoutes.post('/api/forms/contact', async (c) => {
+  const raw = toStringRecord(await c.req.parseBody());
+  if (raw.website_hp) return c.text('Rejected', 400);
+
+  const name = (raw.name ?? '').trim().slice(0, 120);
+  const phone = (raw.phone ?? '').trim().slice(0, 30);
+  const email = (raw.email ?? '').trim().slice(0, 160);
+  const topic = (raw.topic ?? 'general').trim().slice(0, 40) || 'general';
+  const message = (raw.message ?? '').trim().slice(0, 2000);
+  const lang = parseLang(raw.lang);
+
+  if (name.length < 2 || phone.length < 7 || message.length < 5) {
+    return c.text('Validation failed: Please provide your name, valid phone number, and a brief message.', 400);
+  }
+
+  const secret = c.env?.TURNSTILE_SECRET;
+  if (secret && !secret.startsWith('1x00000000000000000000')) {
+    const ok = await verifyTurnstileToken(raw['cf-turnstile-response'], secret, c.req.header('CF-Connecting-IP'));
+    if (!ok) return c.text('Turnstile verification failed. Please retry.', 400);
+  }
+
+  const refCode = generateRefCode();
+  const id = `msg_${crypto.randomUUID().slice(0, 12)}`;
+
+  if (c.env?.DB) {
+    await c.env.DB.prepare(
+      `INSERT INTO leads (id, ref_code, kind, student_name, parent_name, phone, email, wing_slug, village, source, message, guardian_consent, stage)
+       VALUES (?, ?, 'contact', NULL, ?, ?, ?, NULL, NULL, ?, ?, 1, 'new')`,
+    )
+      .bind(id, refCode, name, phone, email || null, `contact:${topic}`, message)
+      .run();
+
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json)
+         VALUES (?, NULL, 'contact_form_submitted', 'lead', ?, ?)`,
+      )
+        .bind(`aud_${crypto.randomUUID().slice(0, 12)}`, id, JSON.stringify({ refCode, topic }))
+        .run();
+    } catch {
+      // Non-fatal audit log fallback
+    }
+  }
+
+  const isPhotoRemoval = topic === 'photo-removal';
+
+  return c.html(
+    <PublicLayout
+      nonce={c.get('cspNonce') ?? ''}
+      meta={{
+        lang,
+        title: lang === 'kn' ? 'ನಿಮ್ಮ ಸಂದೇಶ ಸ್ವೀಕರಿಸಲಾಗಿದೆ' : 'Message Received',
+        description: refCode,
+        pathWithoutLang: '/contact',
+        siteUrl: c.env?.SITE_URL || 'https://jnanavahinikoppa.in',
+      }}
+    >
+      <div class="bg-white p-8 rounded-2xl border border-forest-600 max-w-xl mx-auto space-y-4 shadow-sm">
+        <span class="inline-block text-xs font-bold uppercase tracking-wider bg-forest-50 text-forest-800 px-3 py-1 rounded-full">
+          {lang === 'kn' ? 'ದೃಢೀಕರಣ' : 'Confirmation'} · {refCode}
+        </span>
+        <h1 class="font-heading text-2xl font-bold text-forest-900">
+          {isPhotoRemoval
+            ? lang === 'kn'
+              ? 'ಫೋಟೋ / ಮಾಹಿತಿ ತೆಗೆದುಹಾಕುವ ವಿನಂತಿ ಸ್ವೀಕರಿಸಲಾಗಿದೆ'
+              : 'Photo / Data Removal Request Received'
+            : lang === 'kn'
+              ? 'ನಿಮ್ಮ ಸಂದೇಶ ಯಶಸ್ವಿಯಾಗಿ ಸಲ್ಲಿಕೆಯಾಗಿದೆ!'
+              : 'Your Message Has Been Received!'}
+        </h1>
+        <p class="text-sm text-slate-700 leading-relaxed">
+          {lang === 'kn'
+            ? `ಧನ್ಯವಾದಗಳು, ${name}. ನಿಮ್ಮ ಉಲ್ಲೇಖ ಸಂಖ್ಯೆ ${refCode}. ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ / ಕ್ಯಾಂಪಸ್ ಕಚೇರಿಯು 1–2 ಕೆಲಸದ ದಿನಗಳಲ್ಲಿ ನಿಮ್ಮನ್ನು ಸಂಪರ್ಕಿಸುತ್ತದೆ.`
+            : `Thank you, ${name}. Your reference code is ${refCode}. Our Koppa campus office / Seva Vahini Trust Grievance Desk will respond within 1–2 working days.`}
+        </p>
+        <div class="pt-2">
+          <a href={`/${lang}/contact`} class="inline-flex items-center gap-1.5 bg-forest-900 hover:bg-forest-800 text-white text-sm font-semibold px-5 py-2.5 rounded-xl">
+            ← {lang === 'kn' ? 'ಸಂಪರ್ಕ ಪುಟಕ್ಕೆ ಹಿಂತಿರುಗಿ' : 'Back to Contact Page'}
+          </a>
+        </div>
       </div>
     </PublicLayout>,
     201,

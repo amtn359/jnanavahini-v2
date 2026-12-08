@@ -40,7 +40,7 @@
   btn.type = 'button';
   btn.setAttribute('aria-label', lang === 'kn' ? 'ಜ್ಞಾನಮಿತ್ರ ಕೇಳಿ' : 'Ask JnanaMitra');
   btn.className =
-    'fixed bottom-5 right-5 z-50 inline-flex items-center gap-2.5 bg-forest-900 hover:bg-forest-800 text-white pl-2.5 pr-4 py-2 rounded-full shadow-xl border border-saffron-400/50 font-semibold text-sm transition-all cursor-pointer';
+    'fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-50 inline-flex items-center gap-2.5 bg-forest-900 hover:bg-forest-800 text-white pl-2.5 pr-4 py-2 rounded-full shadow-xl border border-saffron-400/50 font-semibold text-sm transition-all cursor-pointer';
   btn.innerHTML =
     '<span class="w-7 h-7 rounded-full bg-saffron-500 text-forest-950 flex items-center justify-center shrink-0">' +
     SPARK_SVG +
@@ -64,7 +64,7 @@
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className =
-        'text-xs font-medium bg-white hover:bg-forest-50 text-forest-900 border border-forest-200 hover:border-forest-500 px-3 py-1.5 rounded-full transition-colors cursor-pointer text-left';
+        'text-xs font-medium bg-white hover:bg-forest-50 text-forest-900 border border-forest-200 hover:border-forest-600 px-3 py-1.5 rounded-full transition-colors cursor-pointer text-left';
       chip.textContent = chipText;
       chip.addEventListener('click', () => onChipClick(chipText));
       chipsEl.appendChild(chip);
@@ -82,7 +82,7 @@
     panel = document.createElement('section');
     panel.setAttribute('aria-label', 'JnanaMitra AI Assistant');
     panel.className =
-      'fixed bottom-20 right-5 w-[360px] max-w-[92vw] bg-cream border border-slate-200 rounded-2xl shadow-2xl z-50 flex flex-col overflow-hidden';
+      'fixed bottom-36 lg:bottom-20 right-4 lg:right-5 w-[360px] max-w-[92vw] bg-cream border border-slate-200 rounded-2xl shadow-2xl z-50 flex flex-col overflow-hidden';
 
     panel.innerHTML =
       // Branded Forest-Green Header
@@ -111,7 +111,7 @@
       // Input Bar + WhatsApp link
       '<div class="bg-white border-t border-slate-200 p-3 space-y-2">' +
       '<form id="jm-form" class="flex items-center gap-1.5">' +
-      '<input id="jm-in" class="flex-1 bg-cream border border-forest-300 focus:border-forest-700 focus:outline-none rounded-xl px-3 py-2 text-xs sm:text-sm text-slate-900" placeholder="' +
+      '<input id="jm-in" class="flex-1 bg-cream border border-forest-200 focus:border-forest-700 focus:outline-none rounded-xl px-3 py-2 text-xs sm:text-sm text-slate-900" placeholder="' +
       (lang === 'kn' ? 'ಕನ್ನಡ ಅಥವಾ English ನಲ್ಲಿ ಕೇಳಿ...' : 'Ask in English or ಕನ್ನಡ...') +
       '" required />' +
       (SpeechRec

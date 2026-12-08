@@ -11,6 +11,11 @@ const V1_REDIRECTS: Record<string, string> = {
   '/events': '/en/events',
   '/about': '/en/about',
   '/contact': '/en/contact',
+  // Canonical wing slug redirects (hyphenated -> canonical D1/sitemap slugs)
+  '/en/wings/shishu-mandira': '/en/wings/shishu',
+  '/kn/wings/shishu-mandira': '/kn/wings/shishu',
+  '/en/wings/high-school': '/en/wings/highschool',
+  '/kn/wings/high-school': '/kn/wings/highschool',
 };
 
 for (const [legacyPath, targetPath] of Object.entries(V1_REDIRECTS)) {
@@ -18,6 +23,9 @@ for (const [legacyPath, targetPath] of Object.entries(V1_REDIRECTS)) {
 }
 
 seoRoutes.get('/robots.txt', (c) => {
+  if (c.env?.ENVIRONMENT === 'staging') {
+    return c.text('User-agent: *\nDisallow: /\n');
+  }
   const siteUrl = c.env?.SITE_URL || 'https://jnanavahinikoppa.in';
   return c.text(`User-agent: *
 Allow: /
@@ -61,12 +69,10 @@ seoRoutes.get('/sitemap.xml', (c) => {
       );
     }
   }
- const xml = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
-    ...urls,
-    '</urlset>',
-  ].join('\n');
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+${urls.join('\n')}
+</urlset>`;
   return c.body(xml, 200, { 'Content-Type': 'application/xml; charset=utf-8' });
 });
 
