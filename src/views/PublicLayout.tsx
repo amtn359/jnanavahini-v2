@@ -12,6 +12,7 @@ interface PublicLayoutProps extends PropsWithChildren {
 
 export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = false, children }) => {
   const { lang, title, description, pathWithoutLang, siteUrl } = meta;
+  const altLang = lang === 'en' ? 'kn' : 'en';
   const cleanPath = pathWithoutLang.startsWith('/') ? pathWithoutLang : `/${pathWithoutLang}`;
   const canonicalUrl = `${siteUrl}/${lang}${cleanPath === '/' ? '/' : cleanPath}`;
   const enUrl = `${siteUrl}/en${cleanPath === '/' ? '/' : cleanPath}`;
@@ -126,7 +127,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         </div>
 
         {/* Tier 1: Spacious Institutional Brand Masthead */}
-        <header class="bg-white border-b border-slate-100">
+        <header id="site-masthead" class="bg-white border-b border-slate-100">
           <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-5 flex items-center justify-between gap-4">
             <a href={`/${lang}/`} class="flex items-center gap-3.5 sm:gap-4 min-w-0">
               <img
@@ -160,32 +161,71 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </div>
         </header>
 
-        {/* Tier 2: Centered Sticky Navigation Bar matching v1 */}
-        <div class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
-          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-12 flex items-center justify-between gap-4 overflow-x-auto">
-            <div class="hidden lg:block w-28 shrink-0" aria-hidden="true" />
-            <nav aria-label="Main navigation" class="flex items-center justify-center gap-1 xl:gap-2 text-[13px] font-medium text-slate-700 h-full mx-auto">
+        {/* Tier 2: Centered Sticky Navigation Bar — transforms into v1 compact brand+search+lang+donate bar on scroll */}
+        <div id="sticky-nav" class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs transition-shadow">
+          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3 overflow-x-auto">
+            {/* Compact Brand revealed when scrolled past masthead */}
+            <a
+              href={`/${lang}/`}
+              data-scroll-show="1"
+              class="hidden items-center gap-2.5 shrink-0 pr-1"
+            >
+              <img
+                src="/assets/images/logo.jpg"
+                alt="Jnanavahini Emblem"
+                class="w-8 h-8 rounded-lg object-cover border border-saffron-400/70 shadow-xs"
+              />
+              <span class="font-heading font-bold text-forest-900 text-sm whitespace-nowrap">
+                {lang === 'kn' ? 'ಜ್ಞಾನವಾಹಿನಿ, ಕೊಪ್ಪ' : 'Jnanavahini, Koppa'}
+              </span>
+            </a>
+
+            <nav aria-label="Main navigation" class="flex items-center justify-center gap-0.5 xl:gap-1.5 text-[13px] font-medium text-slate-700 h-full mx-auto">
               {navItems.map((item) => {
                 const isActive = cleanPath === item.path || (item.path !== '/' && cleanPath.startsWith(item.path));
                 return (
                   <a
                     href={item.href}
-                    class={`whitespace-nowrap h-full inline-flex items-center px-3 hover:text-forest-900 hover:bg-forest-50/70 transition-colors ${isActive ? 'nav-link-active' : ''}`}
+                    class={`whitespace-nowrap h-full inline-flex items-center px-2.5 xl:px-3 hover:text-forest-900 hover:bg-forest-50/70 transition-colors ${isActive ? 'nav-link-active' : ''}`}
                   >
                     {t(lang, item.key)}
                   </a>
                 );
               })}
             </nav>
-            <a
-              href={`/${lang}/donate`}
-              class="hidden sm:inline-flex items-center gap-1.5 bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-3.5 py-1.5 rounded-lg shadow-sm transition-colors shrink-0"
-            >
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
-              </svg>
-              <span>{lang === 'kn' ? 'ದೇಣಿಗೆ (80G)' : 'Donate (80G)'}</span>
-            </a>
+
+            {/* Right Controls: Search + Language Toggle (revealed on scroll) + Donate (80G) */}
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-open-search="1"
+                data-scroll-show="1"
+                aria-label={t(lang, 'nav.search')}
+                class="hidden items-center justify-center w-8 h-8 rounded-full border border-slate-200 bg-slate-50 hover:bg-emerald-50 text-forest-900 transition-colors cursor-pointer"
+              >
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+              </button>
+              <a
+                href={`/${altLang}${cleanPath === '/' ? '/' : cleanPath}`}
+                hreflang={altLang}
+                data-scroll-show="1"
+                class="hidden items-center px-2.5 py-1 rounded-full border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-forest-900 text-xs font-bold transition-colors whitespace-nowrap"
+              >
+                {altLang === 'kn' ? 'ಕನ್ನಡ' : 'English'}
+              </a>
+              <a
+                href={`/${lang}/donate`}
+                class="hidden sm:inline-flex items-center gap-1.5 bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-3.5 py-2 rounded-xl shadow-sm transition-colors shrink-0"
+              >
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+                </svg>
+                <span>{lang === 'kn' ? 'ದೇಣಿಗೆ (80G)' : 'Donate (80G)'}</span>
+              </a>
+            </div>
           </div>
         </div>
 

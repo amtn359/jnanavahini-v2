@@ -370,4 +370,42 @@
       closeVideoModal();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // 8. v1 Scrolled Sticky Top Bar Reveal (Brand + Search + Lang pill on scroll)
+  // -------------------------------------------------------------------------
+  var masthead = document.getElementById('site-masthead');
+  var stickyNav = document.getElementById('sticky-nav');
+  var scrollRevealEls = Array.from(document.querySelectorAll('[data-scroll-show]'));
+  if (masthead && scrollRevealEls.length) {
+    function setScrolled(isScrolled) {
+      scrollRevealEls.forEach(function (el) {
+        if (isScrolled) {
+          el.classList.remove('hidden');
+          el.classList.add('inline-flex');
+        } else {
+          el.classList.add('hidden');
+          el.classList.remove('inline-flex');
+        }
+      });
+      if (stickyNav) {
+        stickyNav.classList.toggle('shadow-md', isScrolled);
+      }
+    }
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(
+        function (entries) {
+          entries.forEach(function (entry) {
+            setScrolled(!entry.isIntersecting);
+          });
+        },
+        { threshold: 0 }
+      );
+      io.observe(masthead);
+    } else {
+      window.addEventListener('scroll', function () {
+        setScrolled(window.scrollY > 120);
+      }, { passive: true });
+    }
+  }
 })();

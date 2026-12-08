@@ -470,13 +470,34 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
               </a>
             </div>
           </div>
-          <div class="min-h-[260px] bg-forest-950 flex items-center justify-center">
+          <div class="relative min-h-[280px] bg-forest-950 flex items-center justify-center overflow-hidden">
             <img
-              src="/assets/images/belli_bhavana.jpg"
-              alt="Belli Bhavana — Jnanavahini Silver Jubilee Building"
+              src={homePhotos.length > 0 && homePhotos[0]?.legacy_r2_key ? `/api/media/${homePhotos[0].legacy_r2_key}` : '/assets/images/campus_hero.jpg'}
+              alt="Belli Bhavana — Jnanavahini Silver Jubilee Building, Koppa"
               loading="lazy"
-              class="w-full h-full object-cover"
+              class="absolute inset-0 w-full h-full object-cover opacity-80"
             />
+            <div class="absolute inset-0 bg-gradient-to-t from-forest-950/90 via-forest-950/45 to-forest-950/20" />
+            <div class="relative z-10 w-full p-6 sm:p-7 self-end">
+              <div class="grid grid-cols-2 gap-2.5 text-left">
+                <div class="bg-forest-950/80 backdrop-blur-md border border-saffron-400/35 rounded-xl p-3">
+                  <div class="text-saffron-400 font-heading font-extrabold text-base">₹2.30 Cr</div>
+                  <div class="text-[11px] text-forest-100 font-medium">{lang === 'kn' ? 'ನೂತನ ಬೆಳ್ಳಿ ಭವನ' : 'New Belli Bhavana'}</div>
+                </div>
+                <div class="bg-forest-950/80 backdrop-blur-md border border-white/20 rounded-xl p-3">
+                  <div class="text-saffron-400 font-heading font-extrabold text-base">100+</div>
+                  <div class="text-[11px] text-forest-100 font-medium">{lang === 'kn' ? 'ಉಚಿತ ವಿದ್ಯಾರ್ಥಿ ವೇತನ' : 'Free Scholarships'}</div>
+                </div>
+                <div class="bg-forest-950/80 backdrop-blur-md border border-white/20 rounded-xl p-3">
+                  <div class="text-saffron-400 font-heading font-extrabold text-base">{lang === 'kn' ? 'ಹಾಸ್ಟೆಲ್ & ಬಸ್' : 'Hostels & Buses'}</div>
+                  <div class="text-[11px] text-forest-100 font-medium">{lang === 'kn' ? 'ಮಲೆನಾಡು ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ' : 'For Rural Malnad'}</div>
+                </div>
+                <div class="bg-forest-950/80 backdrop-blur-md border border-white/20 rounded-xl p-3">
+                  <div class="text-saffron-400 font-heading font-extrabold text-base">80G · 12A</div>
+                  <div class="text-[11px] text-forest-100 font-medium">{lang === 'kn' ? 'ತೆರಿಗೆ ವಿನಾಯಿತಿ' : 'CSR & Tax Exempt'}</div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
