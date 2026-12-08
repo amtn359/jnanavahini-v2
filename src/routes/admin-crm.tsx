@@ -187,7 +187,7 @@ adminCrmRoutes.get('/alumni', requirePermission('crm:read'), async (c) => {
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
           <h1 class="font-heading text-2xl font-bold text-forest-900">Alumni Registrations ({rows.length})</h1>
-          <p class="text-xs text-slate-500 mt-0.5">Poorva Chhatra Parishat directory &amp; Core Committee office bearers.</p>
+          <p class="text-xs text-slate-500 mt-0.5">Poorvachatra Parishat directory &amp; Core Committee office bearers.</p>
         </div>
         <a
           href="/admin/alumni/export.csv"
@@ -237,10 +237,10 @@ adminCrmRoutes.get('/alumni', requirePermission('crm:read'), async (c) => {
         </div>
       )}
 
-      {/* Poorva Chhatra Parishat Core Committee Manager */}
+      {/* Poorvachatra Parishat Core Committee Manager */}
       <div class="mt-8 p-5 rounded-2xl border border-slate-200 bg-white space-y-4">
         <div>
-          <h2 class="font-heading text-lg font-bold text-forest-900">Poorva Chhatra Parishat — Core Committee</h2>
+          <h2 class="font-heading text-lg font-bold text-forest-900">Poorvachatra Parishat — Core Committee</h2>
           <p class="text-xs text-slate-500">Add President, Vice President, Secretary, Treasurer &amp; Core Committee members shown on the public Alumni page.</p>
         </div>
         <form method="post" action="/admin/alumni/committee" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
@@ -276,18 +276,39 @@ adminCrmRoutes.get('/alumni', requirePermission('crm:read'), async (c) => {
         {committee.length > 0 ? (
           <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
             {committee.map((m) => (
-              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">{m.role}</div>
-                  <div class="font-bold text-sm text-forest-900 truncate">{m.name}</div>
-                  <div class="text-[11px] text-slate-500 truncate">{[m.batch, m.city].filter(Boolean).join(' · ') || 'Poorva Chhatra Parishat'}</div>
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">{m.role}</div>
+                    <div class="font-bold text-sm text-forest-900 truncate">{m.name}</div>
+                    <div class="text-[11px] text-slate-500 truncate">{[m.batch, m.city].filter(Boolean).join(' · ') || 'Poorvachatra Parishat'}</div>
+                  </div>
+                  <form method="post" action={`/admin/alumni/committee/${m.id}/delete`} class="m-0 shrink-0">
+                    <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                    <button type="submit" class="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold cursor-pointer">
+                      Remove
+                    </button>
+                  </form>
                 </div>
-                <form method="post" action={`/admin/alumni/committee/${m.id}/delete`} class="m-0 shrink-0">
-                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                  <button type="submit" class="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold cursor-pointer">
-                    Remove
-                  </button>
-                </form>
+                <details class="text-[11px]">
+                  <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">✎ Edit Member</summary>
+                  <form method="post" action={`/admin/alumni/committee/${m.id}/edit`} class="mt-2 pt-2 border-t border-slate-200 space-y-1.5">
+                    <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                    <input name="name" required value={m.name} placeholder="Full Name" class="w-full border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] bg-white" />
+                    <select name="role" class="w-full border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] bg-white">
+                      {['President', 'Vice President', 'Secretary', 'Joint Secretary', 'Treasurer', 'Core Committee Member'].map((rOpt) => (
+                        <option value={rOpt} selected={m.role === rOpt}>{rOpt}</option>
+                      ))}
+                    </select>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <input name="batch" value={m.batch || ''} placeholder="Batch Year" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] bg-white" />
+                      <input name="city" value={m.city || ''} placeholder="City / Profession" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] bg-white" />
+                    </div>
+                    <button type="submit" class="px-3 py-1 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-[11px] font-semibold cursor-pointer">
+                      Save
+                    </button>
+                  </form>
+                </details>
               </div>
             ))}
           </div>
@@ -317,6 +338,28 @@ adminCrmRoutes.post('/alumni/committee', requirePermission('crm:write'), async (
     .run();
   await bumpContentVersion(c.env.DB);
   return c.redirect('/admin/alumni?msg=Committee+member+added', 302);
+});
+
+adminCrmRoutes.post('/alumni/committee/:id/edit', requirePermission('crm:write'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = c.req.param('id');
+  const name = String(form.name ?? '').trim();
+  const role = String(form.role ?? 'Core Committee Member').trim();
+  const batch = String(form.batch ?? '').trim();
+  const city = String(form.city ?? '').trim();
+  if (!name) return c.redirect('/admin/alumni?msg=Name+is+required', 302);
+  const list = (await getAlumniCommittee(c.env.DB)).map((m) =>
+    m.id === id ? { ...m, name, role, batch, city } : m,
+  );
+  await c.env.DB.prepare(
+    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('alumni_committee_json', ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+  )
+    .bind(JSON.stringify(list))
+    .run();
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/alumni?msg=Committee+member+updated', 302);
 });
 
 adminCrmRoutes.post('/alumni/committee/:id/delete', requirePermission('crm:write'), async (c) => {

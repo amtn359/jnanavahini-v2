@@ -1819,9 +1819,29 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
               </select>
             </div>
           </div>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium mb-1" for="adm_email">{lang === 'kn' ? 'ಇಮೇಲ್ (ಐಚ್ಛಿಕ)' : 'Email (Optional)'}</label>
+              <input id="adm_email" name="email" type="email" class="w-full border rounded px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1" for="adm_source">{lang === 'kn' ? 'ನಮ್ಮ ಬಗ್ಗೆ ಹೇಗೆ ತಿಳಿಯಿತು?' : 'How did you hear about us?'}</label>
+              <select id="adm_source" name="source" class="w-full border rounded px-3 py-2 bg-white">
+                <option value="website">{lang === 'kn' ? 'ವೆಬ್‌ಸೈಟ್ / ಗೂಗಲ್ ಹುಡುಕಾಟ' : 'Website / Google Search'}</option>
+                <option value="parent_referral">{lang === 'kn' ? 'ಪೋಷಕರು / ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳ ಶಿಫಾರಸು' : 'Parent / Alumni Referral'}</option>
+                <option value="whatsapp_social">{lang === 'kn' ? 'ವಾಟ್ಸಾಪ್ / ಸಾಮಾಜಿಕ ಜಾಲತಾಣ' : 'WhatsApp / Social Media'}</option>
+                <option value="banner_newspaper">{lang === 'kn' ? 'ಬ್ಯಾನರ್ / ಪತ್ರಿಕೆ / ಕರಪತ್ರ' : 'Banner / Newspaper / Pamphlet'}</option>
+                <option value="campus_visit">{lang === 'kn' ? 'ನೇರ ಕ್ಯಾಂಪಸ್ ಭೇಟಿ' : 'Direct Campus Visit'}</option>
+              </select>
+            </div>
+          </div>
           <label class="flex items-start gap-2 text-sm">
             <input type="checkbox" name="guardian_consent" value="1" required class="mt-1" />
-            <span>I am the parent/guardian and consent to Jnanavahini contacting me regarding this enquiry.</span>
+            <span>
+              {lang === 'kn'
+                ? 'ನಾನು ಪೋಷಕ/ಪಾಲಕನಾಗಿದ್ದು, ಈ ಪ್ರವೇಶಾತಿ ವಿಚಾರಣೆಯ ಕುರಿತು ಜ್ಞಾನವಾಹಿನಿ ಸಂಸ್ಥೆ ಸಂಪರ್ಕಿಸಲು ಸಮ್ಮತಿಸುತ್ತೇನೆ.'
+                : 'I am the parent/guardian and consent to Jnanavahini contacting me regarding this enquiry.'}
+            </span>
           </label>
           <button type="submit" class="bg-forest-900 hover:bg-forest-800 text-white font-semibold px-6 py-2.5 rounded-lg">
             {t(lang, 'admissions.submit')}
@@ -2382,6 +2402,25 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
   );
 });
 
+function formatIcsLocal(iso: string | undefined, fallbackHour = 10): string {
+  const raw = (iso ?? '').trim();
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (!m) return '20261208T100000';
+  const hh = m[4] ?? String(fallbackHour).padStart(2, '0');
+  const mm = m[5] ?? '00';
+  return `${m[1]}${m[2]}${m[3]}T${hh}${mm}00`;
+}
+
+function addTwoHoursIcs(iso: string | undefined): string {
+  const raw = (iso ?? '').trim();
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (!m) return '20261208T120000';
+  const startHr = m[4] ? Number(m[4]) : 10;
+  const endHr = Math.min(23, startHr + 2);
+  const mm = m[5] ?? '00';
+  return `${m[1]}${m[2]}${m[3]}T${String(endHr).padStart(2, '0')}${mm}00`;
+}
+
 publicRoutes.get('/:lang{(en|kn)}/calendar.ics', async (c) => {
   const lang = parseLang(c.req.param('lang'));
   const db = c.env?.DB;
@@ -2389,7 +2428,7 @@ publicRoutes.get('/:lang{(en|kn)}/calendar.ics', async (c) => {
     ? (
         await db
           .prepare(
-            `SELECT e.id, e.starts_at, e.location, ei.title
+            `SELECT e.id, e.starts_at, e.ends_at, e.location, ei.title
              FROM events e
              JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
              WHERE e.status = 'published'`,
@@ -2400,13 +2439,15 @@ publicRoutes.get('/:lang{(en|kn)}/calendar.ics', async (c) => {
     : [];
 
   const vevents = rows.map((r) => {
-    const dt = (r.starts_at ?? '2026-12-08').replace(/[-:]/g, '').slice(0, 15);
+    const dtStart = formatIcsLocal(r.starts_at, 10);
+    const dtEnd = r.ends_at ? formatIcsLocal(r.ends_at, 12) : addTwoHoursIcs(r.starts_at);
     return [
       'BEGIN:VEVENT',
       `UID:${r.id}@jnanavahinikoppa.in`,
-      `DTSTART:${dt}`,
-      `SUMMARY:${r.title}`,
-      `LOCATION:${r.location}`,
+      `DTSTART;TZID=Asia/Kolkata:${dtStart}`,
+      `DTEND;TZID=Asia/Kolkata:${dtEnd}`,
+      `SUMMARY:${(r.title ?? '').replace(/[\r\n]+/g, ' ')}`,
+      `LOCATION:${(r.location ?? 'Jnanavahini Campus, Koppa').replace(/[\r\n]+/g, ' ')}`,
       'END:VEVENT',
     ].join('\r\n');
   });
@@ -2414,6 +2455,16 @@ publicRoutes.get('/:lang{(en|kn)}/calendar.ics', async (c) => {
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//Jnanavahini Koppa//v2//EN',
+    'X-WR-TIMEZONE:Asia/Kolkata',
+    'BEGIN:VTIMEZONE',
+    'TZID:Asia/Kolkata',
+    'BEGIN:STANDARD',
+    'DTSTART:19700101T000000',
+    'TZOFFSETFROM:+0530',
+    'TZOFFSETTO:+0530',
+    'TZNAME:IST',
+    'END:STANDARD',
+    'END:VTIMEZONE',
     ...vevents,
     'END:VCALENDAR',
     '',
@@ -2554,14 +2605,22 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
             {lang === 'kn' ? 'ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣ ಕೇಂದ್ರ — ಯೋಗ, ಫಿಸಿಯೋಥೆರಪಿ ಮತ್ತು ಸೇವೆ' : 'Navachetana Special Education — Therapy, Yoga & Community'}
           </h2>
           <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {NAVACHETANA_GALLERY.map((item) => (
-              <figure class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
-                <img src={`/assets/images/${item.img}`} alt={lang === 'kn' ? item.kn : item.en} loading="lazy" class="w-full h-60 object-cover" />
-                <figcaption class="p-3 text-xs font-semibold text-forest-900 border-t border-slate-100">
-                  {lang === 'kn' ? item.kn : item.en}
-                </figcaption>
-              </figure>
-            ))}
+            {NAVACHETANA_GALLERY.map((item) => {
+              const cap = lang === 'kn' ? item.kn : item.en;
+              return (
+                <figure class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm hover:shadow-md transition-all">
+                  <button
+                    type="button"
+                    data-photo-lightbox={`/assets/images/${item.img}`}
+                    data-photo-caption={cap}
+                    class="group block w-full overflow-hidden cursor-pointer"
+                  >
+                    <img src={`/assets/images/${item.img}`} alt={cap} loading="lazy" class="w-full h-60 object-cover group-hover:scale-105 transition-transform duration-300" />
+                  </button>
+                  <figcaption class="p-3 text-xs font-semibold text-forest-900 border-t border-slate-100">{cap}</figcaption>
+                </figure>
+              );
+            })}
           </div>
         </section>
 
@@ -2616,7 +2675,14 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
                         </div>
                       </button>
                     ) : m.legacy_r2_key ? (
-                      <img src={`/api/media/${m.legacy_r2_key}`} alt={cap} loading="lazy" class="w-full h-56 object-cover" />
+                      <button
+                        type="button"
+                        data-photo-lightbox={`/api/media/${m.legacy_r2_key}`}
+                        data-photo-caption={cap}
+                        class="group block w-full overflow-hidden cursor-pointer"
+                      >
+                        <img src={`/api/media/${m.legacy_r2_key}`} alt={cap} loading="lazy" class="w-full h-56 object-cover group-hover:scale-105 transition-transform duration-300" />
+                      </button>
                     ) : null}
                     <figcaption class="p-3.5 text-xs font-semibold text-forest-900 border-t border-slate-100">{cap}</figcaption>
                   </figure>

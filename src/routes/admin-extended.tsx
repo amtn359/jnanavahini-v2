@@ -925,10 +925,16 @@ adminExtendedRoutes.post('/knowledge/sync', requirePermission('ai_kb:manage'), a
 adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (c) => {
   const session = c.get('session')!;
   const msg = c.req.query('msg');
+  const departments = (
+    await c.env.DB.prepare(
+      `SELECT d.id, d.slug, di.name FROM departments d JOIN departments_i18n di ON di.department_id = d.id AND di.lang = 'en' ORDER BY d.sort_order`,
+    ).all<{ id: string; slug: string; name: string }>()
+  ).results ?? [];
   const people = (
     await c.env.DB.prepare(
       `SELECT p.id, p.category, p.sort_order, en.full_name AS en_name, en.designation AS en_desig,
-              en.qualification AS qual, en.bio AS bio, kn.full_name AS kn_name
+              en.qualification AS qual, en.bio AS bio, kn.full_name AS kn_name, kn.designation AS kn_desig,
+              (SELECT pd.department_id FROM people_departments pd WHERE pd.person_id = p.id LIMIT 1) AS dept_id
        FROM people p
        LEFT JOIN people_i18n en ON en.person_id = p.id AND en.lang = 'en'
        LEFT JOIN people_i18n kn ON kn.person_id = p.id AND kn.lang = 'kn'
@@ -944,12 +950,18 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
 
       <form method="post" action="/admin/faculty" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <select name="category" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
             <option value="teaching">Teaching Faculty</option>
             <option value="leadership">Leadership / Principal</option>
             <option value="support">Support Staff</option>
             <option value="trust">Seva Vahini Trust</option>
+          </select>
+          <select name="department_id" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+            <option value="">All / General Campus</option>
+            {departments.map((d) => (
+              <option value={d.id}>{d.name}</option>
+            ))}
           </select>
           <input name="qualification" placeholder="Qualification (e.g., M.Sc., B.Ed.)" class="border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           <input name="sort_order" type="number" value="50" placeholder="Sort order" class="border border-slate-200 rounded-xl px-3 py-2 text-sm" />
@@ -976,27 +988,63 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
             .map((w) => w[0]?.toUpperCase() ?? '')
             .join('') || 'JN';
           return (
-            <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
-              <div class="flex items-center gap-3 min-w-0">
-                <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-forest-900 font-bold text-xs flex items-center justify-center shrink-0">
-                  {initials}
-                </div>
-                <div class="min-w-0">
-                  <div class="text-sm font-bold text-slate-900">
-                    {p.en_name} <span class="text-xs font-normal text-slate-400">#{p.sort_order}</span>
+            <div class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-forest-900 font-bold text-xs flex items-center justify-center shrink-0">
+                    {initials}
                   </div>
-                  <div class="text-xs text-slate-500">
-                    <span class="capitalize font-medium text-forest-800">{p.category}</span> · {p.en_desig}
-                    {p.qual ? ` · ${p.qual}` : ''}
+                  <div class="min-w-0">
+                    <div class="text-sm font-bold text-slate-900">
+                      {p.en_name} <span class="text-xs font-normal text-slate-400">#{p.sort_order}</span>
+                    </div>
+                    <div class="text-xs text-slate-500">
+                      <span class="capitalize font-medium text-forest-800">{p.category}</span> · {p.en_desig}
+                      {p.qual ? ` · ${p.qual}` : ''}
+                    </div>
                   </div>
                 </div>
+                <form method="post" action={`/admin/faculty/${p.id}/delete`} class="m-0">
+                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                  <button type="submit" data-confirm="Remove this staff profile?" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer">
+                    Remove
+                  </button>
+                </form>
               </div>
-              <form method="post" action={`/admin/faculty/${p.id}/delete`} class="m-0">
-                <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                <button type="submit" data-confirm="Remove this staff profile?" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer">
-                  Remove
-                </button>
-              </form>
+              <details class="text-xs">
+                <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">✎ Edit Profile</summary>
+                <form method="post" action={`/admin/faculty/${p.id}/edit`} class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                  <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <select name="category" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                      <option value="teaching" selected={p.category === 'teaching'}>Teaching Faculty</option>
+                      <option value="leadership" selected={p.category === 'leadership'}>Leadership / Principal</option>
+                      <option value="support" selected={p.category === 'support'}>Support Staff</option>
+                      <option value="trust" selected={p.category === 'trust'}>Seva Vahini Trust</option>
+                    </select>
+                    <select name="department_id" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                      <option value="">All / General Campus</option>
+                      {departments.map((d) => (
+                        <option value={d.id} selected={p.dept_id === d.id}>{d.name}</option>
+                      ))}
+                    </select>
+                    <input name="qualification" value={p.qual || ''} placeholder="Qualification" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="sort_order" type="number" value={p.sort_order || '50'} class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                  </div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    <input name="en_name" required value={p.en_name || ''} placeholder="English Name *" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="kn_name" value={p.kn_name || ''} placeholder="Kannada Name" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="en_desig" required value={p.en_desig || ''} placeholder="English Designation *" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="kn_desig" value={p.kn_desig || ''} placeholder="Kannada Designation" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <input name="bio" value={p.bio || ''} placeholder="Short note / years of service" class="flex-1 min-w-[200px] border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+                      Save Changes
+                    </button>
+                  </div>
+                </form>
+              </details>
             </div>
           );
         })}
@@ -1019,15 +1067,52 @@ adminExtendedRoutes.post('/faculty', requirePermission('faculty:manage'), async 
   const bio = String(form.bio ?? '').trim();
   const sortOrder = Number(form.sort_order ?? 50) || 50;
 
-  await c.env.DB.batch([
+  const deptId = String(form.department_id ?? '').trim();
+  const stmts = [
     c.env.DB.prepare('INSERT INTO people (id, category, sort_order, is_active) VALUES (?, ?, ?, 1)').bind(id, cat, sortOrder),
     c.env.DB.prepare('INSERT INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, 'en', enName, enDesig, qual, bio, 'original'),
     c.env.DB.prepare('INSERT INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, 'kn', knName, knDesig, qual, bio, 'reviewed'),
-  ]);
+  ];
+  if (deptId) {
+    stmts.push(c.env.DB.prepare('INSERT OR IGNORE INTO people_departments (person_id, department_id) VALUES (?, ?)').bind(id, deptId));
+  }
+  await c.env.DB.batch(stmts);
   await bumpContentVersion(c.env.DB);
   return c.redirect('/admin/faculty?msg=Profile+published', 302);
+});
+
+adminExtendedRoutes.post('/faculty/:id/edit', requirePermission('faculty:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = c.req.param('id');
+  const cat = ['teaching', 'support', 'trust', 'leadership'].includes(String(form.category)) ? String(form.category) : 'teaching';
+  const enName = String(form.en_name ?? '').trim();
+  if (!enName) return c.redirect('/admin/faculty?msg=English+name+is+required', 302);
+  const knName = String(form.kn_name ?? '').trim() || enName;
+  const enDesig = String(form.en_desig ?? '').trim();
+  const knDesig = String(form.kn_desig ?? '').trim() || enDesig;
+  const qual = String(form.qualification ?? '').trim();
+  const bio = String(form.bio ?? '').trim();
+  const sortOrder = Number(form.sort_order ?? 50) || 50;
+  const deptId = String(form.department_id ?? '').trim();
+
+  const stmts = [
+    c.env.DB.prepare('UPDATE people SET category = ?, sort_order = ? WHERE id = ?').bind(cat, sortOrder, id),
+    c.env.DB.prepare('INSERT OR REPLACE INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, 'en', enName, enDesig, qual, bio, 'original'),
+    c.env.DB.prepare('INSERT OR REPLACE INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, 'kn', knName, knDesig, qual, bio, 'reviewed'),
+    c.env.DB.prepare('DELETE FROM people_departments WHERE person_id = ?').bind(id),
+  ];
+  if (deptId) {
+    stmts.push(c.env.DB.prepare('INSERT OR IGNORE INTO people_departments (person_id, department_id) VALUES (?, ?)').bind(id, deptId));
+  }
+  await c.env.DB.batch(stmts);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/faculty?msg=Profile+updated', 302);
 });
 
 adminExtendedRoutes.post('/faculty/:id/delete', requirePermission('faculty:manage'), async (c) => {
@@ -1048,7 +1133,7 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
   const todayIst = getIstDateString();
   const rows = (
     await c.env.DB.prepare(
-      `SELECT e.id, e.starts_at, e.location, e.is_silver_jubilee, en.title AS en_title, en.description AS en_desc, kn.title AS kn_title
+      `SELECT e.id, e.starts_at, e.ends_at, e.location, e.is_silver_jubilee, en.title AS en_title, en.description AS en_desc, kn.title AS kn_title, kn.description AS kn_desc
        FROM events e
        LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
        LEFT JOIN events_i18n kn ON kn.event_id = e.id AND kn.lang = 'kn'
@@ -1063,14 +1148,18 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
 
       <form method="post" action="/admin/events" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div>
             <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Start Date *</label>
             <input name="start_date" type="date" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Time (IST)</label>
+            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Start Time (IST)</label>
             <input name="start_time" type="time" value="10:00" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">End Time (IST)</label>
+            <input name="end_time" type="time" value="13:00" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
           <div>
             <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Venue</label>
@@ -1098,24 +1187,55 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
       <div class="space-y-2.5">
         {rows.map((ev) => {
           const dateStr = (ev.starts_at || '').slice(0, 10);
+          const startTimeStr = (ev.starts_at || '').slice(11, 16) || '10:00';
+          const endTimeStr = (ev.ends_at || '').slice(11, 16) || '13:00';
           const isPast = dateStr < todayIst;
           return (
-            <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <span class={isPast ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500' : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800'}>
-                    {isPast ? 'PAST' : 'UPCOMING'}
-                  </span>
-                  <span class="text-sm font-bold text-slate-900">{dateStr} — {ev.en_title}</span>
+            <div class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class={isPast ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500' : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800'}>
+                      {isPast ? 'PAST' : 'UPCOMING'}
+                    </span>
+                    <span class="text-sm font-bold text-slate-900">{dateStr} — {ev.en_title}</span>
+                  </div>
+                  <div class="text-xs text-slate-500 mt-0.5">{ev.location} · {startTimeStr}{ev.ends_at ? `–${endTimeStr}` : ''} IST</div>
                 </div>
-                <div class="text-xs text-slate-500 mt-0.5">{ev.location}</div>
+                <form method="post" action={`/admin/events/${ev.id}/delete`} class="m-0">
+                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                  <button type="submit" data-confirm="Remove this event?" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer">
+                    Remove
+                  </button>
+                </form>
               </div>
-              <form method="post" action={`/admin/events/${ev.id}/delete`} class="m-0">
-                <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                <button type="submit" data-confirm="Remove this event?" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer">
-                  Remove
-                </button>
-              </form>
+              <details class="text-xs">
+                <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">✎ Edit Event</summary>
+                <form method="post" action={`/admin/events/${ev.id}/edit`} class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                  <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input name="start_date" type="date" required value={dateStr} class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="start_time" type="time" value={startTimeStr} class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="end_time" type="time" value={endTimeStr} class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="location" value={ev.location || ''} placeholder="Venue" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                  </div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    <input name="en_title" required value={ev.en_title || ''} placeholder="English Title *" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="kn_title" value={ev.kn_title || ''} placeholder="Kannada Title" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="en_desc" value={ev.en_desc || ''} placeholder="English details" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <input name="kn_desc" value={ev.kn_desc || ''} placeholder="Kannada details" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                      <input type="checkbox" name="is_silver_jubilee" value="1" checked={Number(ev.is_silver_jubilee) === 1} />
+                      Silver Jubilee Highlight
+                    </label>
+                    <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+                      Save Changes
+                    </button>
+                  </div>
+                </form>
+              </details>
             </div>
           );
         })}
@@ -1130,7 +1250,9 @@ adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c
   if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
   const startDate = String(form.start_date ?? '').trim();
   const startTime = String(form.start_time ?? '10:00').trim() || '10:00';
+  const endTime = String(form.end_time ?? '').trim();
   const startsAt = `${startDate}T${startTime}:00+05:30`;
+  const endsAt = endTime ? `${startDate}T${endTime}:00+05:30` : null;
   const enTitle = String(form.en_title ?? '').trim();
   const knTitle = String(form.kn_title ?? '').trim() || enTitle;
   const enDesc = String(form.en_desc ?? '').trim();
@@ -1141,8 +1263,8 @@ adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c
   const slug = `${enTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${id.slice(-4)}`;
 
   await c.env.DB.batch([
-    c.env.DB.prepare('INSERT INTO events (id, slug, starts_at, location, status, is_silver_jubilee) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(id, slug, startsAt, location, 'published', isSj),
+    c.env.DB.prepare('INSERT INTO events (id, slug, starts_at, ends_at, location, status, is_silver_jubilee) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, slug, startsAt, endsAt, location, 'published', isSj),
     c.env.DB.prepare('INSERT INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
       .bind(id, 'en', enTitle, enDesc, 'original'),
     c.env.DB.prepare('INSERT INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
@@ -1150,6 +1272,36 @@ adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c
   ]);
   await bumpContentVersion(c.env.DB);
   return c.redirect('/admin/events?msg=Event+published', 302);
+});
+
+adminExtendedRoutes.post('/events/:id/edit', requirePermission('content:draft'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = c.req.param('id');
+  const startDate = String(form.start_date ?? '').trim();
+  const startTime = String(form.start_time ?? '10:00').trim() || '10:00';
+  const endTime = String(form.end_time ?? '').trim();
+  const startsAt = `${startDate}T${startTime}:00+05:30`;
+  const endsAt = endTime ? `${startDate}T${endTime}:00+05:30` : null;
+  const enTitle = String(form.en_title ?? '').trim();
+  if (!enTitle || !startDate) return c.redirect('/admin/events?msg=Date+and+English+title+are+required', 302);
+  const knTitle = String(form.kn_title ?? '').trim() || enTitle;
+  const enDesc = String(form.en_desc ?? '').trim();
+  const knDesc = String(form.kn_desc ?? '').trim() || enDesc;
+  const location = String(form.location ?? 'Jnanavahini Campus, Koppa').trim();
+  const isSj = form.is_silver_jubilee ? 1 : 0;
+
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE events SET starts_at = ?, ends_at = ?, location = ?, is_silver_jubilee = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?")
+      .bind(startsAt, endsAt, location, isSj, id),
+    c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, 'en', enTitle, enDesc, 'original'),
+    c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, 'kn', knTitle, knDesc, 'reviewed'),
+  ]);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/events?msg=Event+updated', 302);
 });
 
 adminExtendedRoutes.post('/events/:id/delete', requirePermission('content:publish'), async (c) => {
@@ -1170,6 +1322,21 @@ adminExtendedRoutes.get('/users', async (c) => {
   const msg = c.req.query('msg');
   const err = c.req.query('error');
   const canManageUsers = session.user.role === 'owner' || session.user.role === 'admin';
+  let r2Backups: Array<{ key: string; sizeKb: number; uploaded: string }> = [];
+  if (session.user.role === 'owner' && c.env.MEDIA_BUCKET) {
+    try {
+      const listed = await c.env.MEDIA_BUCKET.list({ prefix: 'backups/', limit: 20 });
+      r2Backups = (listed.objects ?? [])
+        .map((o) => ({
+          key: o.key,
+          sizeKb: Math.max(1, Math.round(o.size / 1024)),
+          uploaded: o.uploaded ? o.uploaded.toISOString().slice(0, 16).replace('T', ' ') : '',
+        }))
+        .sort((a, b) => b.key.localeCompare(a.key));
+    } catch {
+      // R2 bucket optional in local tests
+    }
+  }
 
   const users = canManageUsers
     ? (
@@ -1259,21 +1426,55 @@ adminExtendedRoutes.get('/users', async (c) => {
       </div>
 
       {/* Full Database Backup & System Health */}
-      <div class="p-5 rounded-2xl border border-slate-200 bg-white mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 class="font-bold text-sm text-forest-900">Full Database Backup &amp; System Health</h3>
-          <p class="text-xs text-slate-500 mt-0.5">Download a JSON snapshot of D1 tables or verify live bindings.</p>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          {session.user.role === 'owner' && (
-            <a href="/admin/users/backup.json" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold">
-              ↓ Download Full D1 Backup
+      <div class="p-5 rounded-2xl border border-slate-200 bg-white mb-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="font-bold text-sm text-forest-900">Full Database Backup &amp; R2 Snapshots</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Download a live JSON snapshot of D1 tables, save a backup to R2, or verify live bindings.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            {session.user.role === 'owner' && (
+              <>
+                <form method="post" action="/admin/users/backups/snapshot" class="m-0">
+                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                  <button type="submit" class="px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-forest-950 text-xs font-bold cursor-pointer">
+                    + Save Snapshot to R2
+                  </button>
+                </form>
+                <a href="/admin/users/backup.json" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold">
+                  ↓ Download Full D1 Backup
+                </a>
+              </>
+            )}
+            <a href="/api/health" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold">
+              Check System Health ↗
             </a>
-          )}
-          <a href="/api/health" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold">
-            Check System Health ↗
-          </a>
+          </div>
         </div>
+        {session.user.role === 'owner' && (
+          <div class="pt-3 border-t border-slate-100">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+              Stored R2 Backup Snapshots ({r2Backups.length})
+            </div>
+            {r2Backups.length === 0 ? (
+              <p class="text-xs text-slate-400">No R2 snapshots saved yet. Click "Save Snapshot to R2" above to store a timestamped backup.</p>
+            ) : (
+              <div class="space-y-1.5">
+                {r2Backups.map((bk) => (
+                  <div class="flex items-center justify-between gap-2 text-xs bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
+                    <span class="font-mono text-forest-900 truncate">{bk.key}</span>
+                    <div class="flex items-center gap-3 shrink-0">
+                      <span class="text-slate-500">{bk.sizeKb} KB · {bk.uploaded} UTC</span>
+                      <a href={`/admin/users/backups/download?key=${encodeURIComponent(bk.key)}`} class="font-bold text-forest-800 hover:underline">
+                        Download ↓
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Active Cloudflare Edge Security Card */}
@@ -1375,6 +1576,55 @@ adminExtendedRoutes.post('/users/change-password', async (c) => {
       .bind(`aud_${crypto.randomUUID()}`, session.userId, 'CHANGE_PASSWORD', 'user', session.userId, '{}'),
   ]);
   return c.redirect('/admin/users?msg=Password+updated+successfully', 302);
+});
+
+adminExtendedRoutes.post('/users/backups/snapshot', requirePermission('backups:manage'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  if (!c.env.MEDIA_BUCKET) return c.redirect('/admin/users?error=R2+storage+binding+unavailable', 302);
+  const db = c.env.DB;
+  const [settings, posts, events, people, media, kb, leads, alumni] = await Promise.all([
+    db.prepare('SELECT * FROM settings').all(),
+    db.prepare('SELECT * FROM posts').all(),
+    db.prepare('SELECT * FROM events').all(),
+    db.prepare('SELECT * FROM people').all(),
+    db.prepare('SELECT * FROM media').all(),
+    db.prepare('SELECT * FROM kb_articles').all(),
+    db.prepare('SELECT * FROM leads').all(),
+    db.prepare('SELECT * FROM alumni_records').all(),
+  ]);
+  const payload = JSON.stringify({
+    exportedAt: new Date().toISOString(),
+    settings: settings.results ?? [],
+    posts: posts.results ?? [],
+    events: events.results ?? [],
+    people: people.results ?? [],
+    media: media.results ?? [],
+    kb_articles: kb.results ?? [],
+    leads: leads.results ?? [],
+    alumni_records: alumni.results ?? [],
+  });
+  const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const key = `backups/d1-snapshot-${ts}.json`;
+  await c.env.MEDIA_BUCKET.put(key, payload, { httpMetadata: { contentType: 'application/json' } });
+  return c.redirect('/admin/users?msg=R2+backup+snapshot+saved', 302);
+});
+
+adminExtendedRoutes.get('/users/backups/download', requirePermission('backups:manage'), async (c) => {
+  const key = String(c.req.query('key') ?? '');
+  if (!key.startsWith('backups/') || key.includes('..') || !c.env.MEDIA_BUCKET) {
+    return c.text('Invalid backup key', 400);
+  }
+  const obj = await c.env.MEDIA_BUCKET.get(key);
+  if (!obj) return c.text('Backup not found', 404);
+  const filename = key.split('/').pop() || 'backup.json';
+  return new Response(obj.body, {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    },
+  });
 });
 
 adminExtendedRoutes.get('/users/backup.json', requirePermission('backups:manage'), async (c) => {

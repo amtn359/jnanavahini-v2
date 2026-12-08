@@ -535,6 +535,31 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </div>
         </div>
 
+        {/* Full-Size Campus Photo Lightbox Modal */}
+        <div
+          id="photo-lightbox-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Campus Photo Viewer"
+          class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm p-4 flex items-center justify-center"
+        >
+          <div class="w-full max-w-4xl bg-forest-950 rounded-2xl overflow-hidden border border-forest-800 shadow-2xl">
+            <div class="px-4 py-3 flex items-center justify-between gap-3 border-b border-forest-800">
+              <h3 id="photo-lightbox-caption" class="text-xs sm:text-sm font-bold text-white truncate" />
+              <button
+                id="photo-lightbox-close"
+                type="button"
+                class="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer shrink-0"
+              >
+                Close ✕
+              </button>
+            </div>
+            <div class="bg-black flex items-center justify-center max-h-[80vh] overflow-hidden">
+              <img id="photo-lightbox-img" src="" alt="" class="max-h-[78vh] w-auto object-contain" />
+            </div>
+          </div>
+        </div>
+
         <script src="/assets/js/public-ui.js" defer />
       </body>
     </html>

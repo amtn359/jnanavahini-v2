@@ -325,8 +325,8 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
   const rows = (
     await c.env.DB.prepare(
       `SELECT p.id, p.type, p.status, p.publish_at, p.created_at,
-              en.title AS en_title, en.excerpt AS en_excerpt,
-              kn.title AS kn_title
+              en.title AS en_title, en.excerpt AS en_body,
+              kn.title AS kn_title, kn.excerpt AS kn_body
        FROM posts p
        LEFT JOIN posts_i18n en ON en.post_id = p.id AND en.lang = 'en'
        LEFT JOIN posts_i18n kn ON kn.post_id = p.id AND kn.lang = 'kn'
@@ -453,26 +453,56 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
       </div>
       <div class="space-y-2.5">
         {rows.map((n) => (
-          <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="font-semibold text-sm text-slate-900">
-                {n.en_title || '(Untitled)'}
-                {n.kn_title ? <span class="text-slate-500 font-normal"> / {n.kn_title}</span> : null}
+          <div class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="font-semibold text-sm text-slate-900">
+                  {n.en_title || '(Untitled)'}
+                  {n.kn_title ? <span class="text-slate-500 font-normal"> / {n.kn_title}</span> : null}
+                </div>
+                <div class="text-xs text-slate-500 mt-0.5">
+                  <span class="uppercase font-semibold text-forest-800">{n.type}</span> · {n.status} · {(n.created_at || '').slice(0, 10)}
+                </div>
               </div>
-              <div class="text-xs text-slate-500 mt-0.5">
-                <span class="uppercase font-semibold text-forest-800">{n.type}</span> · {n.status} · {(n.created_at || '').slice(0, 10)}
-              </div>
+              <form method="post" action={`/admin/notices/${n.id}/delete`} class="m-0">
+                <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                <button
+                  type="submit"
+                  data-confirm="Delete this notice?"
+                  class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Delete
+                </button>
+              </form>
             </div>
-            <form method="post" action={`/admin/notices/${n.id}/delete`} class="m-0">
-              <input type="hidden" name="csrf_token" value={session.csrfToken} />
-              <button
-                type="submit"
-                data-confirm="Delete this notice?"
-                class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors cursor-pointer"
-              >
-                Delete
-              </button>
-            </form>
+            <details class="text-xs">
+              <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">
+                ✎ Edit Notice
+              </summary>
+              <form method="post" action={`/admin/notices/${n.id}/edit`} class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+                <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <input name="en_title" required value={n.en_title || ''} placeholder="English Title *" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
+                  <input name="kn_title" value={n.kn_title || ''} placeholder="Kannada Title" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
+                  <textarea name="en_body" rows={2} placeholder="English details" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.en_body || ''}</textarea>
+                  <textarea name="kn_body" rows={2} placeholder="Kannada details" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.kn_body || ''}</textarea>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select name="type" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                    <option value="notice" selected={n.type === 'notice'}>Notice / Circular</option>
+                    <option value="achievement" selected={n.type === 'achievement'}>Achievement</option>
+                    <option value="news" selected={n.type === 'news'}>Campus News</option>
+                  </select>
+                  <select name="status" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                    <option value="published" selected={n.status === 'published'}>Published</option>
+                    <option value="draft" selected={n.status === 'draft'}>Draft</option>
+                  </select>
+                  <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+                    Save Changes
+                  </button>
+                </div>
+              </form>
+            </details>
           </div>
         ))}
       </div>
@@ -529,6 +559,38 @@ adminRoutes.post('/notices', requirePermission('content:draft'), async (c) => {
     console.warn('bumpContentVersion skipped:', err);
   }
   return c.redirect('/admin/notices?msg=Notice+published+successfully', 302);
+});
+
+adminRoutes.post('/notices/:id/edit', requirePermission('content:draft'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return c.text('Invalid CSRF token', 403);
+  }
+  const id = c.req.param('id');
+  const enTitle = String(form.en_title ?? '').trim();
+  if (!enTitle) return c.redirect('/admin/notices?msg=English+title+is+required', 302);
+  const knTitle = String(form.kn_title ?? '').trim() || enTitle;
+  const enBody = sanitizeHtml(String(form.en_body ?? '').trim());
+  const knBody = sanitizeHtml(String(form.kn_body ?? '').trim() || enBody);
+  const type = ['notice', 'circular', 'achievement', 'news'].includes(String(form.type)) ? String(form.type) : 'notice';
+  const status = String(form.status) === 'draft' ? 'draft' : 'published';
+  const nowIso = new Date().toISOString();
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE posts SET type = ?, status = ?, updated_at = ? WHERE id = ?').bind(type, status, nowIso, id),
+    c.env.DB.prepare(
+      'INSERT OR REPLACE INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(id, 'en', enTitle, enBody.slice(0, 220), `<p>${enBody}</p>`, 'original'),
+    c.env.DB.prepare(
+      'INSERT OR REPLACE INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(id, 'kn', knTitle, knBody.slice(0, 220), `<p>${knBody}</p>`, 'reviewed'),
+    c.env.DB.prepare(
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'EDIT_NOTICE', 'post', id, JSON.stringify({ title: enTitle })),
+  ]);
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/notices?msg=Notice+updated+successfully', 302);
 });
 
 adminRoutes.post('/notices/:id/delete', requirePermission('content:publish'), async (c) => {
@@ -850,7 +912,7 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
                 <div class="aspect-video bg-slate-100 relative overflow-hidden flex items-center justify-center">
                   {kind === 'youtube' && ytId ? (
                     <img
-                      src={`https://img.youtube.com/vi/${ytId}/hqdefault.jpg`}
+                      src={`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`}
                       alt={String(item.caption_en || 'YouTube Video')}
                       loading="lazy"
                       class="w-full h-full object-cover"
@@ -914,6 +976,19 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
                       </button>
                     </form>
                   </div>
+                  <details class="text-[11px] pt-1">
+                    <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">
+                      ✎ Edit Captions
+                    </summary>
+                    <form method="post" action={`/admin/media/${id}/edit`} class="mt-2 space-y-1.5">
+                      <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                      <input name="caption_en" value={String(item.caption_en || '')} placeholder="English caption" class="w-full border border-slate-200 rounded-lg px-2.5 py-1 text-[11px]" />
+                      <input name="caption_kn" value={String(item.caption_kn || '')} placeholder="Kannada caption" class="w-full border border-slate-200 rounded-lg px-2.5 py-1 text-[11px]" />
+                      <button type="submit" class="px-2.5 py-1 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-[11px] font-semibold cursor-pointer">
+                        Save Captions
+                      </button>
+                    </form>
+                  </details>
                 </div>
               </div>
             );
@@ -1053,6 +1128,20 @@ adminRoutes.post('/api/media/youtube', requirePermission('content:draft'), async
   await bumpContentVersion(c.env.DB);
 
   return c.json({ ok: true, id, youtubeId: ytId }, 201);
+});
+
+adminRoutes.post('/media/:id/edit', requirePermission('content:draft'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = c.req.param('id');
+  const captionEn = String(form.caption_en ?? '').trim();
+  const captionKn = String(form.caption_kn ?? '').trim() || captionEn;
+  await c.env.DB.prepare('UPDATE media SET caption_en = ?, caption_kn = ? WHERE id = ?')
+    .bind(captionEn, captionKn, id)
+    .run();
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/media?msg=Media+captions+updated', 302);
 });
 
 adminRoutes.post('/media/:id/consent', requirePermission('content:publish'), async (c) => {

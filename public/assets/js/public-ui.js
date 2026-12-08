@@ -369,6 +369,7 @@
       closeSearchModal();
       closeVideoModal();
       if (typeof closeMobileDrawer === 'function') closeMobileDrawer();
+      if (typeof closePhotoModal === 'function') closePhotoModal();
     }
   });
 
@@ -480,4 +481,38 @@
       showDone();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // 11. Campus Photo Lightbox Modal
+  // -------------------------------------------------------------------------
+  var photoModal = document.getElementById('photo-lightbox-modal');
+  var photoImg = document.getElementById('photo-lightbox-img');
+  var photoCap = document.getElementById('photo-lightbox-caption');
+  var photoClose = document.getElementById('photo-lightbox-close');
+
+  function closePhotoModal() {
+    if (!photoModal) return;
+    photoModal.classList.add('hidden');
+    if (photoImg) photoImg.src = '';
+  }
+
+  document.addEventListener('click', function (e) {
+    var trigger = e.target.closest('[data-photo-lightbox]');
+    if (!trigger || !photoModal || !photoImg) return;
+    e.preventDefault();
+    var src = trigger.getAttribute('data-photo-lightbox') || '';
+    var cap = trigger.getAttribute('data-photo-caption') || 'Jnanavahini Campus';
+    if (!src) return;
+    photoImg.src = src;
+    photoImg.alt = cap;
+    if (photoCap) photoCap.textContent = cap;
+    photoModal.classList.remove('hidden');
+  });
+
+  if (photoClose) photoClose.addEventListener('click', closePhotoModal);
+  if (photoModal) {
+    photoModal.addEventListener('click', function (e) {
+      if (e.target === photoModal) closePhotoModal();
+    });
+  }
 })();

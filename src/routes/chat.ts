@@ -121,13 +121,38 @@ chatRoutes.post('/api/chat', async (c) => {
     });
   }
 
-  // 4. Workers AI via AI Gateway with model fallback chain
-  const contextText = hits.map((h) => `[${h.title}](${h.url}): ${h.snippet}`).join('\n');
+  // 4. Workers AI via AI Gateway with model fallback chain + live upcoming events context
+  let upcomingEventsText = '';
+  if (c.env?.DB) {
+    try {
+      const evRows = (
+        await c.env.DB.prepare(
+          `SELECT e.starts_at, e.location, ei.title
+           FROM events e
+           JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+           WHERE e.status = 'published' AND substr(e.starts_at, 1, 10) >= ?
+           ORDER BY e.starts_at ASC LIMIT 5`,
+        )
+          .bind(lang, todayIst())
+          .all<{ starts_at: string; location: string; title: string }>()
+      ).results ?? [];
+      if (evRows.length > 0) {
+        upcomingEventsText =
+          'Upcoming Campus Events:\n' +
+          evRows.map((ev) => `- ${ev.starts_at.slice(0, 10)}: ${ev.title} (${ev.location})`).join('\n');
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+  const contextText = [upcomingEventsText, hits.map((h) => `[${h.title}](${h.url}): ${h.snippet}`).join('\n')]
+    .filter(Boolean)
+    .join('\n\n');
   const systemPrompt = [
     `You are JnanaMitra, the official bilingual assistant for ${SITE_CONFIG.institution.nameEn} (Kalidasa Road, Koppa – 577126, Karnataka; founded May 23, 2002; Silver Jubilee 2002–2026).`,
     `Today (IST): ${todayIst()}. Reply concisely in ${lang === 'kn' ? 'Kannada' : 'English'}.`,
     'Never invent fee amounts, phone numbers, or emails. Only cite verified facts below. Always refer to PU admissions as "PUC" (not "II PUC").',
-    'Key Verified Facts: 742+ students (Pre-KG to PUC + Navachetana) & 50 staff; 12 consecutive years 100% SSLC (1st in Koppa Taluk, 6th in State); maiden 2025–26 II PUC board batch 100% pass (11 students: 8 Distinctions, 3 First Class; only 100% PU college in Koppa Taluk); PU streams PCMB, PCMC, EBCA with JEE/NEET/K-CET/CA & CS coaching, >95% SSLC merit fee concession & separate Boys/Girls hostels; daily 9:30 AM start with 30-min morning prayer; 20+ yrs free Sharada Prasada mid-day meals by Sringeri Sri Matha; 30-computer lab, Science Labs, DigiLab, weekly Prathibha Pradarshini; Navachetana 100% Free Special Education since Feb 26, 2006; Silver Jubilee ₹2.30 Cr Belli Bhavana inaugurated Dec 5, 2026.',
+    'Key Verified Facts: 742+ students (Pre-KG to PUC + Navachetana) & 50 staff; 12 consecutive years 100% SSLC (1st in Koppa Taluk, 6th in State); maiden 2025–26 II PUC board batch 100% pass (11 students: 8 Distinctions, 3 First Class; only 100% PU college in Koppa Taluk); PU streams PCMB, PCMC, EBCA with JEE/NEET/K-CET/CA & CS coaching, >95% SSLC merit fee concession & separate Boys/Girls hostels; daily 9:30 AM start with 30-min morning prayer; 20+ yrs free Sharada Prasada mid-day meals by Sringeri Sri Matha; 30-computer lab, Science Labs, DigiLab, weekly Prathibha Pradarshini; Navachetana 100% Free Special Education since Feb 26, 2006; Silver Jubilee ₹2.30 Cr Rajatha Bhavana inaugurated Dec 5, 2026.',
     'Leadership: Hon. President Sri S.V. Venkateshmurthy, Society President Dr. G.S. Mahabala, Secretary Sri K.C. Asthik Hebbar, Trust President Sri B.K. Ganesh Rao, Principal Sri Pradeep K.R., Primary Headmistress Smt. Asha T.V.',
     `Verified Contacts: School=${SITE_CONFIG.contacts.school.email}, PU=${SITE_CONFIG.contacts.puc.email} (8762564754 / 9481425791 / 9611045212), Trust=${SITE_CONFIG.contacts.trust.email}.`,
     'Verified Bank Accounts: (1) Seva Vahini Trust (80G/12A/CSR): Karnataka Bank Koppa, SB A/c 4102500101084001, IFSC KARB0000410. (2) Silver Jubilee Appeal: Indian Bank Koppa, Jnanavahini Shikshana samsthe Rajatha Mahothsava Samithi, SB A/c 8399328620, IFSC IDIB000K047.',
