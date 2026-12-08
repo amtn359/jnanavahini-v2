@@ -122,6 +122,15 @@ const LEADERSHIP_ROSTER = [
   },
 ];
 
+const NAVACHETANA_GALLERY = [
+  { img: 'navachetana_group.jpg', en: 'Navachetana Students, Special Educators & Trustees — Koppa', kn: 'ನವಚೇತನ ವಿಶೇಷ ಮಕ್ಕಳು, ಶಿಕ್ಷಕರು ಮತ್ತು ಟ್ರಸ್ಟಿಗಳು — ಕೊಪ್ಪ' },
+  { img: 'navachetana_yoga.jpg', en: 'Therapeutic Yoga & Bhujangasana Session', kn: 'ಯೋಗ ಮತ್ತು ಭುಜಂಗಾಸನ ಅಭ್ಯಾಸ' },
+  { img: 'navachetana_physio.jpg', en: 'Guided Physiotherapy & Motor-Skill Training', kn: 'ಫಿಸಿಯೋಥೆರಪಿ ಮತ್ತು ಚಲನಶೀಲತೆ ತರಬೇತಿ' },
+  { img: 'navachetana_balance.jpg', en: 'Balance, Posture & Confidence Building', kn: 'ಸಮತೋಲನ ಮತ್ತು ಆತ್ಮವಿಶ್ವಾಸ ತರಬೇತಿ' },
+  { img: 'navachetana_mobility.jpg', en: 'Individualized Physical Therapy & Mobility Support', kn: 'ವೈಯಕ್ತಿಕ ದೈಹಿಕ ಚಿಕಿತ್ಸೆ ಮತ್ತು ಮಾರ್ಗದರ್ಶನ' },
+  { img: 'navachetana_matru.jpg', en: 'Matru Mandali & Deepa Pooja Cultural Fellowship', kn: 'ಮಾತೃ ಮಂಡಳಿ ಮತ್ತು ದೀಪ ಪೂಜಾ ಸಾಂಸ್ಕೃತಿಕ ಕಾರ್ಯಕ್ರಮ' },
+];
+
 const SPORTS_GALLERY = [
   { img: 'sports_bharath.jpg', title: 'Bharath — State Level Tennis & Volleyball (2026–27)' },
   { img: 'sports_harshith.jpg', title: 'Harshith — 1st in District Chess, State Level (2026–27)' },
@@ -724,25 +733,35 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
         </section>
 
         {/* Navachetana Free Special Education Spotlight */}
-        <section class="bg-white rounded-3xl p-8 sm:p-10 border-2 border-forest-800/20 shadow-sm flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-          <div class="max-w-3xl">
-            <span class="inline-block text-xs font-bold uppercase tracking-wider bg-forest-50 text-forest-800 border border-forest-200 px-3 py-1 rounded-full mb-3">
-              100% Free Seva Since Feb 26, 2006 • Seva Vahini Trust (80G / 12A / CSR)
-            </span>
-            <h2 class="font-heading text-2xl sm:text-3xl font-bold text-forest-900 mb-2">{t(lang, 'wing.navachetana')}</h2>
-            <p class="text-sm sm:text-base text-slate-700 leading-relaxed">
-              {lang === 'kn'
-                ? 'ಬೆಂಗಳೂರಿನ ಅರುಣಚೇತನ ಸಂಸ್ಥೆಯ ಮಾರ್ಗದರ್ಶನದಲ್ಲಿ 2006 ರಲ್ಲಿ ಆರಂಭಗೊಂಡ ನವಚೇತನ ಕೇಂದ್ರವು ವಿಶೇಷ ಅಗತ್ಯವಿರುವ ಮಕ್ಕಳಿಗೆ ಸಂಪೂರ್ಣ ಉಚಿತ IEP, ವಾಕ್ ಚಿಕಿತ್ಸೆ, ಫಿಸಿಯೋಥೆರಪಿ, ವೃತ್ತಿಪರ ಮಾರ್ಗದರ್ಶನ ಮತ್ತು ಪೋಷಕರ ಸಮಾಲೋಚನೆ ನೀಡುತ್ತಿದೆ.'
-                : 'Established on February 26, 2006 with guidance from Sri Arunachetana (Bengaluru) and classroom support from Karnataka Bank, Navachetana provides 100% free Individualized Education Plans (IEP), Speech Therapy, Physiotherapy, Occupational Guidance, and Parent Counseling across Malnad.'}
-            </p>
+        <section class="bg-white rounded-3xl overflow-hidden border-2 border-forest-800/20 shadow-sm grid lg:grid-cols-5 items-stretch">
+          <div class="lg:col-span-3 p-7 sm:p-10 flex flex-col justify-between gap-5">
+            <div>
+              <span class="inline-block text-xs font-bold uppercase tracking-wider bg-forest-50 text-forest-800 border border-forest-200 px-3 py-1 rounded-full mb-3">
+                100% Free Seva Since Feb 26, 2006 • Seva Vahini Trust (80G / 12A / CSR)
+              </span>
+              <h2 class="font-heading text-2xl sm:text-3xl font-bold text-forest-900 mb-2">{t(lang, 'wing.navachetana')}</h2>
+              <p class="text-sm sm:text-base text-slate-700 leading-relaxed">
+                {lang === 'kn'
+                  ? 'ಬೆಂಗಳೂರಿನ ಅರುಣಚೇತನ ಸಂಸ್ಥೆಯ ಮಾರ್ಗದರ್ಶನದಲ್ಲಿ 2006 ರಲ್ಲಿ ಆರಂಭಗೊಂಡ ನವಚೇತನ ಕೇಂದ್ರವು ವಿಶೇಷ ಅಗತ್ಯವಿರುವ ಮಕ್ಕಳಿಗೆ ಸಂಪೂರ್ಣ ಉಚಿತ IEP, ವಾಕ್ ಚಿಕಿತ್ಸೆ, ಫಿಸಿಯೋಥೆರಪಿ, ವೃತ್ತಿಪರ ಮಾರ್ಗದರ್ಶನ ಮತ್ತು ಪೋಷಕರ ಸಮಾಲೋಚನೆ ನೀಡುತ್ತಿದೆ.'
+                  : 'Established on February 26, 2006 with guidance from Sri Arunachetana (Bengaluru) and classroom support from Karnataka Bank, Navachetana provides 100% free Individualized Education Plans (IEP), Speech Therapy, Physiotherapy, Occupational Guidance, and Parent Counseling across Malnad.'}
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-3">
+              <a href={`/${lang}/wings/navachetana`} class="bg-forest-900 hover:bg-forest-800 text-white font-bold text-sm px-5 py-2.5 rounded-xl">
+                {lang === 'kn' ? 'ನವಚೇತನ ವಿವರ ಮತ್ತು ಫೋಟೋಗಳು' : 'Explore Navachetana'}
+              </a>
+              <a href={`/${lang}/donate`} class="bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-sm px-5 py-2.5 rounded-xl">
+                {lang === 'kn' ? 'ದೇಣಿಗೆ ನೀಡಿ (80G)' : 'Donate (80G)'}
+              </a>
+            </div>
           </div>
-          <div class="flex flex-wrap gap-3 shrink-0">
-            <a href={`/${lang}/wings/navachetana`} class="bg-forest-900 hover:bg-forest-800 text-white font-bold text-sm px-5 py-2.5 rounded-xl">
-              {lang === 'kn' ? 'ನವಚೇತನ ವಿವರ' : 'Explore Navachetana'}
-            </a>
-            <a href={`/${lang}/donate`} class="bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-sm px-5 py-2.5 rounded-xl">
-              {lang === 'kn' ? 'ದೇಣಿಗೆ ನೀಡಿ (80G)' : 'Donate (80G)'}
-            </a>
+          <div class="lg:col-span-2 min-h-[240px] bg-forest-50">
+            <img
+              src="/assets/images/navachetana_group.jpg"
+              alt="Navachetana Special Education Centre, Koppa"
+              loading="lazy"
+              class="w-full h-full object-cover"
+            />
           </div>
         </section>
       </div>
@@ -1369,6 +1388,18 @@ publicRoutes.get('/:lang{(en|kn)}/wings/:slug', async (c) => {
     >
       <h1 class="font-heading text-3xl font-bold text-forest-900 mb-3">{title}</h1>
       <p class="text-slate-800 mb-6 leading-relaxed">{wing?.short_desc ?? ''}</p>
+      {slug === 'navachetana' ? (
+        <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
+          {NAVACHETANA_GALLERY.map((item) => (
+            <figure class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
+              <img src={`/assets/images/${item.img}`} alt={lang === 'kn' ? item.kn : item.en} loading="lazy" class="w-full h-56 object-cover" />
+              <figcaption class="p-3 text-xs font-semibold text-forest-900 border-t border-slate-100">
+                {lang === 'kn' ? item.kn : item.en}
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      ) : null}
       {slug === 'puc' ? (
         <div class="grid md:grid-cols-2 gap-5 mb-8">
           <img
@@ -2023,6 +2054,22 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
               <figure class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
                 <img src={`/assets/images/${item.img}`} alt={item.title} loading="lazy" class="w-full h-72 object-contain bg-slate-50" />
                 <figcaption class="p-3 text-xs font-semibold text-forest-900 border-t border-slate-100">{item.title}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <h2 class="font-heading text-2xl font-bold text-forest-900 mb-4">
+            {lang === 'kn' ? 'ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣ ಕೇಂದ್ರ — ಯೋಗ, ಫಿಸಿಯೋಥೆರಪಿ ಮತ್ತು ಸೇವೆ' : 'Navachetana Special Education — Therapy, Yoga & Community'}
+          </h2>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {NAVACHETANA_GALLERY.map((item) => (
+              <figure class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
+                <img src={`/assets/images/${item.img}`} alt={lang === 'kn' ? item.kn : item.en} loading="lazy" class="w-full h-60 object-cover" />
+                <figcaption class="p-3 text-xs font-semibold text-forest-900 border-t border-slate-100">
+                  {lang === 'kn' ? item.kn : item.en}
+                </figcaption>
               </figure>
             ))}
           </div>
