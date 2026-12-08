@@ -74,7 +74,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         {/* 3px Saffron-Gold Heritage Accent Hairline */}
         <div class="h-[3px] w-full bg-gradient-to-r from-saffron-600 via-saffron-400 to-saffron-600" />
 
-        {/* Top Utility Bar */}
+        {/* Tier 0: Top Utility Bar matching v1 */}
         <div class="bg-forest-900 text-forest-100 text-xs border-b border-forest-800">
           <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-2 sm:gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -87,7 +87,12 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
                 href={`/${lang}/search`}
                 class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-forest-800 hover:bg-forest-700 text-forest-100 border border-forest-700/80 text-[11px] font-medium transition-colors"
               >
+                <svg class="w-3.5 h-3.5 text-saffron-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
                 <span>{t(lang, 'nav.search')}</span>
+                <kbd class="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-forest-900/90 text-forest-200 rounded border border-forest-700">Ctrl K</kbd>
               </a>
               <div class="inline-flex rounded-full bg-forest-800 p-0.5 border border-forest-700 text-[11px] font-bold" role="group" aria-label="Language switcher">
                 <a
@@ -107,8 +112,12 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
               </div>
               <a
                 href="/admin/login"
-                class="inline-flex items-center gap-1 text-[11px] text-forest-200 hover:text-saffron-400 transition-colors font-medium pl-0.5"
+                class="inline-flex items-center gap-1.5 text-[11px] text-forest-200 hover:text-saffron-400 transition-colors font-medium pl-0.5"
               >
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
                 <span class="hidden sm:inline">Staff Admin</span>
               </a>
             </div>
@@ -150,10 +159,11 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </div>
         </header>
 
-        {/* Tier 2: Slim 48px Sticky Navigation Bar */}
+        {/* Tier 2: Centered Sticky Navigation Bar matching v1 */}
         <div class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
-          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-12 flex items-center justify-between gap-3 overflow-x-auto">
-            <nav aria-label="Main navigation" class="flex items-center gap-1 xl:gap-2 text-[13px] font-medium text-slate-700 h-full">
+          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-12 flex items-center justify-between gap-4 overflow-x-auto">
+            <div class="hidden lg:block w-28 shrink-0" aria-hidden="true" />
+            <nav aria-label="Main navigation" class="flex items-center justify-center gap-1 xl:gap-2 text-[13px] font-medium text-slate-700 h-full mx-auto">
               {navItems.map((item) => {
                 const isActive = cleanPath === item.path || (item.path !== '/' && cleanPath.startsWith(item.path));
                 return (
@@ -170,7 +180,10 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
               href={`/${lang}/donate`}
               class="hidden sm:inline-flex items-center gap-1.5 bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-3.5 py-1.5 rounded-lg shadow-sm transition-colors shrink-0"
             >
-              {lang === 'kn' ? 'ದೇಣಿಗೆ (80G)' : 'Donate (80G)'}
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+              </svg>
+              <span>{lang === 'kn' ? 'ದೇಣಿಗೆ (80G)' : 'Donate (80G)'}</span>
             </a>
           </div>
         </div>
@@ -202,7 +215,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
               </ul>
             </div>
             <div>
-              <h2 class="font-heading font-bold text-white mb-3">Quick Links</h2>
+              <h2 class="font-heading font-bold text-white mb-3">{lang === 'kn' ? 'ತ್ವರಿತ ಕೊಂಡಿಗಳು' : 'Quick Links'}</h2>
               <ul class="grid grid-cols-2 gap-1.5 text-xs">
                 <li><a class="underline hover:text-saffron-400" href={`/${lang}/notices`}>{t(lang, 'nav.notices')}</a></li>
                 <li><a class="underline hover:text-saffron-400" href={`/${lang}/events`}>{t(lang, 'nav.events')}</a></li>
@@ -220,11 +233,15 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </div>
         </footer>
 
-        {cleanPath === '/' ? (
-          <script nonce={nonce}>
-            {raw(`(function(){var h=location.hash;if(h&&h.startsWith('#/')){var m={'#/puc':'/en/wings/puc','#/navachetana':'/en/wings/navachetana','#/admissions':'/en/admissions','#/donate':'/en/donate','#/events':'/en/events','#/about':'/en/about','#/contact':'/en/contact'};var t=m[h.toLowerCase()];if(t)location.replace(t);}})();`)}
-          </script>
-        ) : null}
+        <script nonce={nonce}>
+          {raw(
+            `(function(){document.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();location.href='/${lang}/search';}});${
+              cleanPath === '/'
+                ? "var h=location.hash;if(h&&h.startsWith('#/')){var m={'#/puc':'/en/wings/puc','#/navachetana':'/en/wings/navachetana','#/admissions':'/en/admissions','#/donate':'/en/donate','#/events':'/en/events','#/about':'/en/about','#/contact':'/en/contact'};var t=m[h.toLowerCase()];if(t)location.replace(t);}"
+                : ''
+            }})();`,
+          )}
+        </script>
         <div id="jnanamitra-root" />
         <script src="/assets/js/jnanamitra.js" defer />
       </body>

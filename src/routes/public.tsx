@@ -3,17 +3,49 @@ import type { Env } from '../env';
 import type { AuthVariables } from '../middleware/session';
 import { SITE_CONFIG } from '../config/site';
 import { parseLang, t } from '../lib/i18n/t';
+import type { Lang } from '../config/languages';
 import { pucCourseJsonLd } from '../lib/seo';
 import { searchContent } from '../lib/search';
 import { PublicLayout } from '../views/PublicLayout';
 
 export const publicRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
+const GMAPS_URL =
+  'https://www.google.com/maps/place/Nachiketha+School/@13.5317332,75.3584606,17z/data=!3m1!4b1!4m6!3m5!1s0x3bbb14dc4f69ba39:0xdb43da058e582139!8m2!3d13.531728!4d75.3610355!16s%2Fg%2F124yr2ppg';
+const GMAPS_EMBED_URL = 'https://www.google.com/maps?q=13.531728,75.3610355&z=16&output=embed';
+
 function getSiteUrl(env: Env | undefined): string {
   return env?.SITE_URL || 'https://jnanavahinikoppa.in';
 }
 
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_KN = ['ಜನವರಿ', 'ಫೆಬ್ರವರಿ', 'ಮಾರ್ಚ್', 'ಏಪ್ರಿಲ್', 'ಮೇ', 'ಜೂನ್', 'ಜುಲೈ', 'ಆಗಸ್ಟ್', 'ಸೆಪ್ಟೆಂಬರ್', 'ಅಕ್ಟೋಬರ್', 'ನವೆಂಬರ್', 'ಡಿಸೆಂಬರ್'];
+
+function formatEventDate(iso: string | undefined, lang: Lang): string {
+  if (!iso) return '';
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (!m) return iso;
+  const year = m[1];
+  const monthIdx = Math.max(0, Math.min(11, Number(m[2]) - 1));
+  const day = Number(m[3]);
+  const monthName = lang === 'kn' ? MONTHS_KN[monthIdx] : MONTHS_EN[monthIdx];
+  if (m[4] !== undefined && m[5] !== undefined) {
+    const h24 = Number(m[4]);
+    const min = m[5];
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const ampm = lang === 'kn' ? (h24 < 12 ? 'ಬೆಳಿಗ್ಗೆ' : h24 < 17 ? 'ಮಧ್ಯಾಹ್ನ' : 'ಸಂಜೆ') : h24 < 12 ? 'AM' : 'PM';
+    return lang === 'kn' ? `${day} ${monthName} ${year} · ${ampm} ${h12}:${min}` : `${day} ${monthName} ${year} · ${h12}:${min} ${ampm}`;
+  }
+  return `${day} ${monthName} ${year}`;
+}
+
 const LEADERSHIP_ROSTER = [
+  {
+    nameEn: 'Sri B.K. Ganesh Rao',
+    nameKn: 'ಶ್ರೀ ಬಿ.ಕೆ. ಗಣೇಶ್ ರಾವ್',
+    roleEn: 'President, Seva Vahini Trust (R.)',
+    roleKn: 'ಅಧ್ಯಕ್ಷರು, ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.)',
+  },
   {
     nameEn: 'Sri S.V. Venkateshmurthy',
     nameKn: 'ಶ್ರೀ ಎಸ್.ವಿ. ವೆಂಕಟೇಶಮೂರ್ತಿ',
@@ -39,12 +71,6 @@ const LEADERSHIP_ROSTER = [
     roleKn: 'ಕಾರ್ಯದರ್ಶಿಗಳು, ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ (ರಿ.)',
   },
   {
-    nameEn: 'Sri B.K. Ganesh Rao',
-    nameKn: 'ಶ್ರೀ ಬಿ.ಕೆ. ಗಣೇಶ್ ರಾವ್',
-    roleEn: 'President, Seva Vahini Trust (R.)',
-    roleKn: 'ಅಧ್ಯಕ್ಷರು, ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.)',
-  },
-  {
     nameEn: 'Sri Pradeep K.R.',
     nameKn: 'ಶ್ರೀ ಪ್ರದೀಪ್ ಕೆ.ಆರ್.',
     roleEn: 'Principal, Jnanavahini PU College & High School',
@@ -53,8 +79,8 @@ const LEADERSHIP_ROSTER = [
   {
     nameEn: 'Smt. Asha T.V.',
     nameKn: 'ಶ್ರೀಮತಿ ಆಶಾ ಟಿ.ವಿ.',
-    roleEn: 'Headmistress, Nachiketha Higher Primary School (Founding Teacher since 2002)',
-    roleKn: 'ಮುಖ್ಯೋಪಾಧ್ಯಾಯಿನಿ, ನಚಿಕೇತ ಹಿರಿಯ ಪ್ರಾಥಮಿಕ ಶಾಲೆ (2002 ರಿಂದ ಸ್ಥಾಪಕ ಶಿಕ್ಷಕಿ)',
+    roleEn: 'Headmistress, Nachiketha Higher Primary School',
+    roleKn: 'ಮುಖ್ಯೋಪಾಧ್ಯಾಯಿನಿ, ನಚಿಕೇತ ಹಿರಿಯ ಪ್ರಾಥಮಿಕ ಶಾಲೆ',
   },
   {
     nameEn: 'Sri T.K. Narayan',
@@ -199,7 +225,7 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
           <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-lg border border-slate-200/90">
             <div class="font-heading text-2xl sm:text-3xl font-extrabold text-forest-900">100%</div>
             <div class="text-xs sm:text-sm font-bold text-forest-800 mt-1">
-              {lang === 'kn' ? 'II PUC ಪ್ರಥಮ ಬ್ಯಾಚ್ (2025–26)' : 'Maiden II PUC Pass (2025–26)'}
+              {lang === 'kn' ? 'II PUC ಪ್ರಥಮ ಬ್ಯಾಚ್ ಫಲಿತಾಂಶ (2025–26)' : 'Maiden II PUC Board Pass (2025–26)'}
             </div>
             <div class="text-[11px] text-slate-500 mt-0.5">
               {lang === 'kn' ? 'ಕೊಪ್ಪ ತಾಲೂಕಿನ ಏಕಮಾತ್ರ 100% ಕಾಲೇಜು' : 'Only 100% PU College in Koppa Taluk'}
@@ -216,15 +242,17 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
       </div>
 
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-14">
-        {/* 5 Campus Wings */}
+        {/* 5 Institutional Wings */}
         <section>
           <div class="flex flex-wrap items-end justify-between gap-4 mb-6">
             <div>
-              <p class="text-xs font-bold uppercase tracking-wider text-saffron-700">Pre-KG to II PUC + Free Special Education</p>
+              <p class="text-xs font-bold uppercase tracking-wider text-saffron-700">
+                {lang === 'kn' ? 'ಶಿಶು ಮಂದಿರದಿಂದ ಪಿಯುಸಿವರೆಗೆ + ಉಚಿತ ವಿಶೇಷ ಶಿಕ್ಷಣ' : 'Pre-KG to PUC + Free Special Education'}
+              </p>
               <h2 class="font-heading text-2xl sm:text-3xl font-bold text-forest-900 mt-1">{t(lang, 'home.wings_heading')}</h2>
             </div>
             <a href={`/${lang}/wings`} class="text-sm font-semibold text-forest-800 hover:text-saffron-700 underline">
-              {lang === 'kn' ? 'ಎಲ್ಲಾ ವಿಭಾಗಗಳನ್ನು ನೋಡಿ →' : 'Explore all wings →'}
+              {lang === 'kn' ? 'ಎಲ್ಲಾ ವಿಭಾಗಗಳನ್ನು ನೋಡಿ →' : 'Explore all institutions →'}
             </a>
           </div>
           <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -240,7 +268,9 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
                   <h3 class="font-heading font-bold text-lg text-forest-900 group-hover:text-forest-700 mb-2">{w.name}</h3>
                   <p class="text-sm text-slate-600 leading-relaxed">{w.short_desc}</p>
                 </div>
-                <span class="mt-4 text-xs font-bold text-saffron-700">Learn more →</span>
+                <span class="mt-4 text-xs font-bold text-saffron-700">
+                  {lang === 'kn' ? 'ಹೆಚ್ಚಿನ ವಿವರ →' : 'Learn more →'}
+                </span>
               </a>
             ))}
           </div>
@@ -279,12 +309,14 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
           </div>
         </section>
 
-        {/* Live Notice Board & Upcoming Silver Jubilee Events */}
+        {/* Live Notice Board & Upcoming Silver Jubilee Events (Human-formatted dates + Localized links) */}
         <section class="grid lg:grid-cols-2 gap-8">
           <div class="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200 shadow-sm">
             <div class="flex items-center justify-between mb-4">
               <h2 class="font-heading text-xl font-bold text-forest-900">{t(lang, 'home.notices_heading')}</h2>
-              <a href={`/${lang}/notices`} class="text-xs font-bold text-saffron-700 underline">View all</a>
+              <a href={`/${lang}/notices`} class="text-xs font-bold text-saffron-700 underline">
+                {lang === 'kn' ? 'ಎಲ್ಲವನ್ನೂ ನೋಡಿ' : 'View all'}
+              </a>
             </div>
             <ul class="space-y-3">
               {notices.map((n) => (
@@ -301,12 +333,14 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
           <div class="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200 shadow-sm">
             <div class="flex items-center justify-between mb-4">
               <h2 class="font-heading text-xl font-bold text-forest-900">{t(lang, 'home.events_heading')}</h2>
-              <a href={`/${lang}/events`} class="text-xs font-bold text-saffron-700 underline">Calendar &amp; .ics</a>
+              <a href={`/${lang}/events`} class="text-xs font-bold text-saffron-700 underline">
+                {lang === 'kn' ? 'ಕ್ಯಾಲೆಂಡರ್ ಮತ್ತು .ics' : 'Calendar & .ics'}
+              </a>
             </div>
             <ul class="space-y-3">
               {events.map((ev) => (
                 <li class="p-4 rounded-xl bg-cream border border-slate-200/80">
-                  <div class="text-[11px] font-bold text-saffron-700">{ev.starts_at}</div>
+                  <div class="text-[11px] font-bold text-saffron-700">{formatEventDate(ev.starts_at, lang)}</div>
                   <div class="font-bold text-forest-900 mt-0.5">{ev.title}</div>
                   <p class="text-xs text-slate-600 mt-1">{ev.description}</p>
                 </li>
@@ -390,7 +424,7 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
               {lang === 'kn' ? 'ನವಚೇತನ ವಿವರ' : 'Explore Navachetana'}
             </a>
             <a href={`/${lang}/donate`} class="bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-sm px-5 py-2.5 rounded-xl">
-              {t(lang, 'home.cta_donate')}
+              {lang === 'kn' ? 'ದೇಣಿಗೆ ನೀಡಿ (80G)' : 'Donate (80G)'}
             </a>
           </div>
         </section>
@@ -401,19 +435,119 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
 
 publicRoutes.get('/:lang{(en|kn)}/about', (c) => {
   const lang = parseLang(c.req.param('lang'));
-  const milestones = [
-    { year: '1998', en: 'Prabodhini Shishu Mandira founded on a 2-gunta site in Koppa (inspired by Prabodhini Gurukula, Hariharapura).', kn: 'ಹರಿಹರಪುರ ಪ್ರಬೋಧಿನಿ ಗುರುಕುಲದ ಪ್ರೇರಣೆಯಿಂದ ಕೊಪ್ಪದಲ್ಲಿ ಪ್ರಬೋಧಿನಿ ಶಿಶು ಮಂದಿರ ಆರಂಭ.' },
-    { year: 'May 23, 2002', en: 'Nachiketha Higher Primary School inaugurated by Sri Sri Sri Swayam Prakasha Sachidananda Saraswati Swamiji with 7 students.', kn: 'ಶ್ರೀ ಸ್ವಯಂಪ್ರಕಾಶ ಸಚ್ಚಿದಾನಂದ ಸರಸ್ವತಿ ಸ್ವಾಮೀಜಿ ಅವರಿಂದ 7 ವಿದ್ಯಾರ್ಥಿಗಳೊಂದಿಗೆ ನಚಿಕೇತ ಹಿರಿಯ ಪ್ರಾಥಮಿಕ ಶಾಲೆ ಉದ್ಘಾಟನೆ.' },
-    { year: '2005', en: 'Seva Vahini Trust (R.) established; own Kalidasa Road building ("Arooru Ravi Smaraka") inaugurated Nov 11, 2005 on land donated by Smt. Uma Krishnamurthy.', kn: 'ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.) ಸ್ಥಾಪನೆ; ಶ್ರೀಮತಿ ಉಮಾ ಕೃಷ್ಣಮೂರ್ತಿ ದಾನ ನೀಡಿದ ನಿವೇಶನದಲ್ಲಿ ನವೆಂಬರ್ 11, 2005 ರಂದು ಸ್ವಂತ ಶಾಲಾ ಕಟ್ಟಡ ಉದ್ಘಾಟನೆ.' },
-    { year: 'Feb 26, 2006', en: 'Navachetana Free Special Children School launched with guidance from Sri Arunachetana, Bengaluru.', kn: 'ವಿಶೇಷ ಅಗತ್ಯವಿರುವ ಮಕ್ಕಳಿಗಾಗಿ ಸಂಪೂರ್ಣ ಉಚಿತ "ನವಚೇತನ" ಶಾಲೆ ಆರಂಭ.' },
-    { year: 'July 18, 2011', en: 'Jnanavahini English Medium High School inaugurated by Education Minister Sri Vishveshwara Hegde Kageri; 12 consecutive years of 100% SSLC results since 2013–14.', kn: 'ಜ್ಞಾನವಾಹಿನೀ ಆಂಗ್ಲ ಮಾಧ್ಯಮ ಪ್ರೌಢಶಾಲೆ ಉದ್ಘಾಟನೆ; 2013–14 ರಿಂದ ಸತತ 12 ವರ್ಷಗಳ 100% SSLC ಫಲಿತಾಂಶ.' },
-    { year: '2023–24', en: 'Poorva Chhatra Parishat (Alumni Association) launched; Jnanavahini PU College inaugurated May 2024 (100% maiden II PUC result in 2025–26).', kn: 'ಪೂರ್ವ ಛಾತ್ರ ಪರಿಷತ್ ಸ್ಥಾಪನೆ ಹಾಗೂ ಮೇ 2024 ರಲ್ಲಿ ಜ್ಞಾನವಾಹಿನೀ ಪಿಯು ಕಾಲೇಜು ಆರಂಭ (ಪ್ರಥಮ ಬ್ಯಾಚ್ 100% ಫಲಿತಾಂಶ).' },
-    { year: 'Dec 2026', en: 'Silver Jubilee "Rajatha Jnana Sambhrama": 742+ students, 50 staff, and ₹2.30 Cr "Belli Bhavana" inaugurated Dec 5, 2026.', kn: 'ರಜತ ಜ್ಞಾನ ಸಂಭ್ರಮ: 742+ ವಿದ್ಯಾರ್ಥಿಗಳು, 50 ಸಿಬ್ಬಂದಿ ಹಾಗೂ ₹2.30 ಕೋಟಿ ವೆಚ್ಚದ "ಬೆಳ್ಳಿ ಭವನ" ಲೋಕಾರ್ಪಣೆ.' },
+  const pillars = [
+    {
+      titleEn: 'Physically Vibrant',
+      titleKn: 'ದೈಹಿಕ ಸದೃಢತೆ',
+      descEn: 'Daily yoga, outdoor sports, bandset discipline, and healthy habits.',
+      descKn: 'ದೈನಂದಿನ ಯೋಗ, ಹೊರಾಂಗಣ ಕ್ರೀಡೆ, ಬ್ಯಾಂಡ್‌ಸೆಟ್ ಶಿಸ್ತು ಮತ್ತು ಆರೋಗ್ಯಕರ ಅಭ್ಯಾಸಗಳು.',
+    },
+    {
+      titleEn: 'Intellectually Superior',
+      titleKn: 'ಬೌದ್ಧಿಕ ಶ್ರೇಷ್ಠತೆ',
+      descEn: 'Strong academics, science & computer labs, and original thinking.',
+      descKn: 'ಗಟ್ಟಿ ಶೈಕ್ಷಣಿಕ ತಳಹದಿ, ವಿಜ್ಞಾನ ಮತ್ತು ಕಂಪ್ಯೂಟರ್ ಲ್ಯಾಬ್‌ಗಳು ಹಾಗೂ ಸೃಜನಶೀಲ ಚಿಂತನೆ.',
+    },
+    {
+      titleEn: 'Emotionally Patriotic',
+      titleKn: 'ಭಾವನಾತ್ಮಕ ದೇಶಪ್ರೇಮ',
+      descEn: 'Love for motherland, family respect, and fearless confidence.',
+      descKn: 'ದೇಶಭಕ್ತಿ, ಕುಟುಂಬ ಗೌರವ ಮತ್ತು ನಿರ್ಭೀತ ಆತ್ಮವಿಶ್ವಾಸ.',
+    },
+    {
+      titleEn: 'Socially Useful',
+      titleKn: 'ಸಾಮಾಜಿಕ ಉಪಯುಕ್ತತೆ',
+      descEn: 'Co-operation over competition, empathy, and rural community seva.',
+      descKn: 'ಪೈಪೋಟಿಗಿಂತ ಸಹಕಾರ, ಅನುಕಂಪ ಮತ್ತು ಗ್ರಾಮೀಣ ಸಮಾಜ ಸೇವೆ.',
+    },
+    {
+      titleEn: 'Spiritually Rooted',
+      titleKn: 'ಆಧ್ಯಾತ್ಮಿಕ ಬೇರುಗಳು',
+      descEn: 'Indian cultural ethos, daily gratitude, and enduring moral character.',
+      descKn: 'ಭಾರತೀಯ ಸಂಸ್ಕೃತಿ, ದೈನಂದಿನ ಪ್ರಾರ್ಥನೆ ಮತ್ತು ಶಾಶ್ವತ ನೈತಿಕ ಮೌಲ್ಯಗಳು.',
+    },
+  ];
+
+  const timeline = [
+    {
+      year: '1998',
+      titleEn: 'Prabodhini Shishu Mandira',
+      titleKn: 'ಪ್ರಬೋಧಿನಿ ಶಿಶು ಮಂದಿರ',
+      descEn: 'Began on a humble home verandah and moved into its own tiled building in 1998, sowing the seeds of joyful mother-tongue early education.',
+      descKn: 'ಹರಿಹರಪುರ ಪ್ರಬೋಧಿನಿ ಗುರುಕುಲದ ಪ್ರೇರಣೆಯಿಂದ ಕೊಪ್ಪದಲ್ಲಿ ಮಾತೃಭಾಷಾ ಪೂರ್ವ ಪ್ರಾಥಮಿಕ ಶಿಕ್ಷಣದ ಬೀಜಾಂಕುರ.',
+    },
+    {
+      year: 'May 2002',
+      titleEn: 'Nachiketha Primary School — 7 Children in a Rented Room',
+      titleKn: 'ನಚಿಕೇತ ಪ್ರಾಥಮಿಕ ಶಾಲೆ — 7 ಮಕ್ಕಳೊಂದಿಗೆ ಆರಂಭ',
+      descEn: 'Started on May 23, 2002 with just 7 children in a temporary rented room at Bettigere Krishnabhatta Brahmana Vidyarthi Nilaya, guided by Vidya Bharati.',
+      descKn: 'ಮೇ 23, 2002 ರಂದು ಶ್ರೀ ಸ್ವಯಂಪ್ರಕಾಶ ಸಚ್ಚಿದಾನಂದ ಸರಸ್ವತಿ ಸ್ವಾಮೀಜಿ ಅವರಿಂದ 7 ವಿದ್ಯಾರ್ಥಿಗಳೊಂದಿಗೆ ಉದ್ಘಾಟನೆ.',
+    },
+    {
+      year: 'Nov 2005',
+      titleEn: 'Seva Vahini Trust (R.) & Own Campus',
+      titleKn: 'ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.) ಮತ್ತು ಸ್ವಂತ ಕ್ಯಾಂಪಸ್',
+      descEn: 'Seva Vahini Trust (R.) established (80G, 12A, CSR); land in Koppa donated by Smt. Uma Krishnamurthy, and own school building inaugurated on Nov 11, 2005.',
+      descKn: 'ಶ್ರೀಮತಿ ಉಮಾ ಕೃಷ್ಣಮೂರ್ತಿ ದಾನ ನೀಡಿದ ಕಾಳಿದಾಸ ರಸ್ತೆಯ ನಿವೇಶನದಲ್ಲಿ ನವೆಂಬರ್ 11, 2005 ರಂದು ಸ್ವಂತ ಶಾಲಾ ಕಟ್ಟಡ ಉದ್ಘಾಟನೆ.',
+    },
+    {
+      year: 'Feb 2006',
+      titleEn: 'Navachetana — Flagship Philanthropic Seva',
+      titleKn: 'ನವಚೇತನ — ಉಚಿತ ವಿಶೇಷ ಶಿಕ್ಷಣ ಕೇಂದ್ರ',
+      descEn: 'Launched on Feb 26, 2006 with guidance from Sri Arunachetana, Bengaluru — 100% free education & therapy for differently-abled children across Koppa taluk.',
+      descKn: 'ಫೆಬ್ರವರಿ 26, 2006 ರಂದು ವಿಶೇಷ ಅಗತ್ಯವಿರುವ ಮಕ್ಕಳಿಗಾಗಿ ಸಂಪೂರ್ಣ ಉಚಿತ ಶಿಕ್ಷಣ ಮತ್ತು ಥೆರಪಿ ಕೇಂದ್ರ ಆರಂಭ.',
+    },
+    {
+      year: 'Jul 2011',
+      titleEn: 'Jnanavahini English Medium High School',
+      titleKn: 'ಜ್ಞಾನವಾಹಿನೀ ಆಂಗ್ಲ ಮಾಧ್ಯಮ ಪ್ರೌಢಶಾಲೆ',
+      descEn: 'Inaugurated on July 18, 2011 by Education Minister Sri Vishveshwara Hegde Kageri. Achieved 12 consecutive years of 100% SSLC pass (1st in Koppa Taluk, 6th in State).',
+      descKn: 'ಜುಲೈ 18, 2011 ರಂದು ಪ್ರೌಢಶಾಲೆ ಉದ್ಘಾಟನೆ; 2013–14 ರಿಂದ ಸತತ 12 ವರ್ಷ 100% SSLC ಫಲಿತಾಂಶ.',
+    },
+    {
+      year: '2024–26',
+      titleEn: 'Jnanavahini Pre-University College',
+      titleKn: 'ಜ್ಞಾನವಾಹಿನೀ ಪದವಿಪೂರ್ವ ಕಾಲೇಜು',
+      descEn: 'Launched Commerce (2024–25, 100% pass in maiden II PUC board batch) and Science (PCMB/PCMC) with ~100 students, 12 lecturers, and integrated NEET, JEE, K-CET & CA/CS coaching.',
+      descKn: 'ಮೇ 2024 ರಲ್ಲಿ ಪಿಯು ಕಾಲೇಜು ಆರಂಭ (ಪ್ರಥಮ ಬ್ಯಾಚ್ 100% ಫಲಿತಾಂಶ); ವಿಜ್ಞಾನ (PCMB/PCMC) ಮತ್ತು ವಾಣಿಜ್ಯ (EBAC) ವಿಭಾಗಗಳು.',
+    },
+    {
+      year: 'Dec 2026',
+      titleEn: 'Silver Jubilee & Rajatha Bhavana (Belli Bhavana) Inauguration',
+      titleKn: 'ರಜತ ಮಹೋತ್ಸವ ಮತ್ತು ಬೆಳ್ಳಿ ಭವನ ಲೋಕಾರ್ಪಣೆ',
+      descEn: 'Inauguration of ₹2.30 Crore Rajatha Bhavana (Belli Bhavana) on Dec 5, 2026 with Sringeri Sri Matha & Karnataka Bank CSR support, celebrating 25 years and 742+ students.',
+      descKn: 'ಡಿಸೆಂಬರ್ 5, 2026 ರಂದು ₹2.30 ಕೋಟಿ ವೆಚ್ಚದ ಬೆಳ್ಳಿ ಭವನ ಲೋಕಾರ್ಪಣೆ — 25 ವರ್ಷಗಳ ಸಂಭ್ರಮ ಹಾಗೂ 742+ ವಿದ್ಯಾರ್ಥಿಗಳು.',
+    },
+  ];
+
+  const specialities = [
+    'Mother-tongue (Kannada) education in Pre-Primary for natural early growth',
+    'Co-operation rather than cut-throat competition among students',
+    'Daily Yoga & 30-min morning prayer (9:30 AM) for mind-body balance',
+    'Weekly Prathibha Pradarshini stage-confidence sessions with parents as judges',
+    'Deep immersion in Indian cultural heritage, Bhagavad Gita & festivals',
+    'Personal care and dedicated attention for slow learners',
+    'Primary computer literacy (30-computer lab) & DigiLab smart classes',
+    'English medium instruction from Primary through High School & PU College',
+    '20+ years of free Sharada Prasada mid-day meals by Sringeri Sri Matha',
+    'Well-equipped Library, Prayer Hall, Science Labs & spacious playground',
+    'Karate, Ghosh, Bandset, Spoken English/Hindi & monthly Samarpana Nidhi',
+    'Chaitanya Summer Camps, Malnad Trekking, and Educational Tours',
+  ];
+
+  const trustInitiatives = [
+    { title: 'Balagokula', desc: 'Weekly value-building sessions for neighbourhood children through stories, games, bhajans, and Indian heritage.' },
+    { title: 'Matru Mandali', desc: 'Empowering mothers through cultural fellowship, family value dialogues, and active participation in school life.' },
+    { title: 'Sanskrit Conversation Camps', desc: 'Practical spoken-Sanskrit programmes reviving everyday appreciation for India’s classical language.' },
+    { title: 'Yoga Camps & Therapy', desc: 'Community yoga and wellness therapy camps conducted by certified yoga experts for Koppa residents.' },
+    { title: 'Self-Help Group Sponsorship', desc: 'Supporting local women’s and rural self-help groups to foster dignity and grassroots self-reliance.' },
+    { title: 'Personality & Teacher Orientation', desc: 'Regular personality development workshops for youth and pedagogical orientation camps for teachers.' },
   ];
 
   return c.html(
     <PublicLayout
       nonce={c.get('cspNonce') ?? ''}
+      fullBleed={true}
       meta={{
         lang,
         title: t(lang, 'nav.about'),
@@ -422,37 +556,201 @@ publicRoutes.get('/:lang{(en|kn)}/about', (c) => {
         siteUrl: getSiteUrl(c.env),
       }}
     >
-      <div class="space-y-8">
-        <div>
-          <p class="text-xs font-bold uppercase tracking-wider text-saffron-700">Founded May 23, 2002 • Silver Jubilee (2002–2026)</p>
-          <h1 class="font-heading text-3xl sm:text-4xl font-bold text-forest-900 mt-1">{t(lang, 'nav.about')}</h1>
-        </div>
-
-        <div class="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
-          <img src="/assets/images/silver_jubilee_banner.jpg" alt="Rajatha Jnana Sambhrama 2026-27" class="w-full max-h-72 object-cover" />
-          <div class="p-6 sm:p-8 space-y-4">
-            <blockquote class="border-l-4 border-saffron-500 pl-4 italic text-forest-900 font-semibold text-base sm:text-lg">
-              "Ancient roots with modern fruits — Children are not scoring machines; they are the embodiment of intellect and spirituality."
-            </blockquote>
-            <p class="text-slate-700 leading-relaxed">{t(lang, 'home.hero_sub')}</p>
-            <p class="text-sm text-slate-600">{SITE_CONFIG.institution.address} · Guided by {SITE_CONFIG.institution.guidance}.</p>
+      {/* Forest-Green Page Header Banner matching v1 */}
+      <section class="bg-forest-900 text-white py-10 border-b-4 border-saffron-500">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div class="text-xs text-forest-200/80 mb-2">
+            <a href={`/${lang}/`} class="hover:text-white">{t(lang, 'nav.home')}</a> / <span class="text-saffron-400 font-semibold">{t(lang, 'nav.about')}</span>
           </div>
+          <p class="text-[11px] font-bold uppercase tracking-widest text-saffron-400">OUR HERITAGE &amp; PHILOSOPHY</p>
+          <h1 class="font-heading text-3xl sm:text-4xl font-bold mt-1">
+            {lang === 'kn' ? 'ಪ್ರಾಚೀನ ಬೇರುಗಳು, ಆಧುನಿಕ ಫಲಗಳು' : 'Ancient Roots with Modern Fruit'}
+          </h1>
         </div>
+      </section>
 
-        <section>
-          <h2 class="font-heading text-2xl font-bold text-forest-900 mb-4">
-            {lang === 'kn' ? '25 ವರ್ಷಗಳ ಸಾರ್ಥಕ ಪಯಣ (1998–2026)' : '25-Year Journey & Milestones (1998–2026)'}
-          </h2>
-          <ol class="space-y-3">
-            {milestones.map((m) => (
-              <li class="bg-white p-5 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-start gap-3">
-                <span class="inline-block w-32 shrink-0 text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-forest-50 text-forest-900 border border-forest-200">
-                  {m.year}
-                </span>
-                <p class="text-sm text-slate-700 leading-relaxed">{lang === 'kn' ? m.kn : m.en}</p>
-              </li>
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-12">
+        {/* Story Hero Card with 3 Side Callouts matching v1 */}
+        <section class="bg-forest-900 text-white rounded-3xl p-7 sm:p-10 shadow-lg grid lg:grid-cols-5 gap-8 items-center">
+          <div class="lg:col-span-3 space-y-4">
+            <span class="inline-block text-[11px] font-bold uppercase tracking-wider bg-saffron-500/20 text-saffron-400 border border-saffron-400/40 px-3 py-1 rounded-full">
+              OUR HUMBLE BEGINNINGS • MAY 23, 2002
+            </span>
+            <h2 class="font-heading text-2xl sm:text-3xl font-bold leading-snug">
+              {lang === 'kn' ? 'ಬಾಡಿಗೆ ಕೊಠಡಿಯ 7 ಮಕ್ಕಳಿಂದ 742+ ವಿದ್ಯಾರ್ಥಿಗಳವರೆಗೆ' : 'From Just 7 Children in a Temporary Rented Room to 742+ Students'}
+            </h2>
+            <p class="text-sm text-forest-100/90 leading-relaxed">
+              Our story began with quiet conviction rather than grand buildings. In 1998, Prabodhini Shishu Mandira took its first steps on a home verandah. On May 23, 2002, service-minded citizens of Koppa — guided by Vidya Bharati Akhil Bharatiya Shiksha Sansthan and Prabodhini Gurukula, Hariharapura — started Nachiketha Higher Primary School with just 7 children in a temporary rented room at Bettigere Krishnabhatta Brahmana Vidyarthi Nilaya.
+            </p>
+            <p class="text-sm text-forest-100/90 leading-relaxed">
+              In 2005, Seva Vahini Trust (R.) was established to nurture this rural Malnad mission. Through the generous land donation of Smt. Uma Krishnamurthy, our own school building opened on November 11, 2005. Today, 25 years later, that humble seed has blossomed into five educational wings, 50 dedicated staff, and a ₹2.30 Crore Silver Jubilee Rajatha Bhavana.
+            </p>
+          </div>
+          <div class="lg:col-span-2 space-y-3">
+            <div class="bg-forest-800/80 border border-forest-700 rounded-2xl p-4 flex items-center gap-4">
+              <div class="w-12 h-12 rounded-xl bg-saffron-500/20 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">1998</div>
+              <div>
+                <div class="font-bold text-sm text-white">Home Verandah Seed</div>
+                <div class="text-xs text-forest-200/85">Prabodhini Shishu Mandira begins in Kannada mother tongue</div>
+              </div>
+            </div>
+            <div class="bg-forest-800/80 border border-forest-700 rounded-2xl p-4 flex items-center gap-4">
+              <div class="w-12 h-12 rounded-xl bg-saffron-500 text-forest-950 font-heading font-extrabold text-lg flex items-center justify-center shrink-0">7</div>
+              <div>
+                <div class="font-bold text-sm text-white">7 Students • May 23, 2002</div>
+                <div class="text-xs text-forest-200/85">Temporary rented room at Bettigere Krishnabhatta Brahmana Vidyarthi Nilaya</div>
+              </div>
+            </div>
+            <div class="bg-forest-800/80 border border-forest-700 rounded-2xl p-4 flex items-center gap-4">
+              <div class="w-12 h-12 rounded-xl bg-forest-700 text-white font-heading font-extrabold text-sm flex items-center justify-center shrink-0">742+</div>
+              <div>
+                <div class="font-bold text-sm text-white">25 Years • Silver Jubilee 2026</div>
+                <div class="text-xs text-forest-200/85">5 wings from Pre-KG to PUC, Navachetana Seva &amp; Belli Bhavana</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Panchamukhi Shikshana Philosophy + 5 Pillars */}
+        <section class="bg-white rounded-3xl p-7 sm:p-9 border border-slate-200 shadow-sm space-y-6">
+          <div class="grid lg:grid-cols-2 gap-6 items-center">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">OUR EDUCATIONAL PHILOSOPHY</p>
+              <h2 class="font-heading text-2xl sm:text-3xl font-bold text-forest-900 mt-1">Ancient Roots with Modern Fruit — Panchamukhi Shikshana</h2>
+            </div>
+            <blockquote class="bg-forest-50 border-l-4 border-forest-800 rounded-r-xl p-4 text-xs sm:text-sm italic text-forest-900 leading-relaxed">
+              "Children are not scoring machines; they are the embodiment of intellect and spirituality. The main purpose of education is to make a child a practical, self-reliant, independent, original being and train their moral nature by preserving creative tendencies."
+            </blockquote>
+          </div>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            {pillars.map((p, idx) => (
+              <div class="bg-cream rounded-2xl p-4 border border-slate-200/80">
+                <div class="w-8 h-8 rounded-lg bg-forest-900 text-saffron-400 font-bold text-xs flex items-center justify-center mb-3">0{idx + 1}</div>
+                <h3 class="font-bold text-forest-900 text-sm">{lang === 'kn' ? p.titleKn : p.titleEn}</h3>
+                <p class="text-xs text-slate-600 mt-1 leading-relaxed">{lang === 'kn' ? p.descKn : p.descEn}</p>
+              </div>
             ))}
-          </ol>
+          </div>
+        </section>
+
+        {/* 2-Column Split: Connected Vertical Timeline (Left) + Track Record & Silver Jubilee Vision (Right) */}
+        <section class="grid lg:grid-cols-5 gap-8 items-start">
+          <div class="lg:col-span-3 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm">
+            <div class="flex items-center justify-between mb-6">
+              <h2 class="font-heading text-2xl font-bold text-forest-900">
+                {lang === 'kn' ? '25 ವರ್ಷಗಳ ಸಾರ್ಥಕ ಪಯಣ (1998–2026)' : '25-Year Journey (1998–2026)'}
+              </h2>
+              <span class="text-xs font-bold bg-saffron-50 text-saffron-700 border border-saffron-200 px-3 py-1 rounded-full">Silver Jubilee</span>
+            </div>
+
+            {/* True Vertical Connected Timeline matching v1 */}
+            <ol class="relative border-l-2 border-forest-200 ml-3 space-y-6">
+              {timeline.map((item) => (
+                <li class="pl-6 relative">
+                  <span class="absolute -left-[9px] top-1.5 w-4 h-4 rounded-full bg-forest-900 border-2 border-saffron-400" />
+                  <div class="flex flex-wrap items-center gap-2 mb-1">
+                    <span class="inline-block text-[11px] font-extrabold uppercase tracking-wider bg-forest-50 text-forest-900 border border-forest-200 px-2.5 py-0.5 rounded-md">
+                      {item.year}
+                    </span>
+                    <h3 class="font-heading font-bold text-forest-900 text-sm sm:text-base">
+                      {lang === 'kn' ? item.titleKn : item.titleEn}
+                    </h3>
+                  </div>
+                  <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    {lang === 'kn' ? item.descKn : item.descEn}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          <div class="lg:col-span-2 space-y-6">
+            <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4">
+              <div>
+                <p class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">TRACK RECORD OF EXCELLENCE</p>
+                <h2 class="font-heading text-xl font-bold text-forest-900 mt-1">Academic, Sports &amp; Cultural Distinctions</h2>
+              </div>
+              <div class="space-y-3">
+                <div class="p-4 rounded-2xl bg-forest-50 border border-forest-200/80">
+                  <div class="font-bold text-forest-900 text-sm">12 Consecutive Years of 100% SSLC Pass</div>
+                  <p class="text-xs text-slate-600 mt-1">Ranked 1st in Koppa Taluk (95% quality score) and 6th across Karnataka State since our maiden 2013–14 batch.</p>
+                </div>
+                <div class="p-4 rounded-2xl bg-cream border border-slate-200/80">
+                  <div class="font-bold text-forest-900 text-sm">100% Pass in Maiden II PUC Board Batch</div>
+                  <p class="text-xs text-slate-600 mt-1">Only 100% PU College in Koppa Taluk (2025–26: 8 Distinctions, 3 First Class). Expanded into Science (PCMB/PCMC) with integrated NEET, JEE, K-CET &amp; CA/CS coaching.</p>
+                </div>
+                <div class="p-4 rounded-2xl bg-saffron-50/70 border border-saffron-200">
+                  <div class="font-bold text-forest-900 text-sm">State-Level Sports &amp; Cultural Champions</div>
+                  <p class="text-xs text-slate-600 mt-1">50+ Taluk-level cultural prizes annually plus 2026–27 State-Level selections in Chess, Artistic Yoga, Tennis, Volleyball &amp; Taekwondo.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-forest-900 text-white rounded-3xl p-6 shadow-md space-y-4">
+              <p class="text-[11px] font-bold uppercase tracking-wider text-saffron-400">RAJATHA JNANA SAMBHRAMA • LOOKING AHEAD</p>
+              <h3 class="font-heading text-xl font-bold">Our Silver Jubilee Vision for Rural Malnad</h3>
+              <ul class="space-y-2 text-xs text-forest-100/90">
+                <li>• Complete ₹2.30 Cr Belli Bhavana &amp; Spacious Auditorium</li>
+                <li>• Malnad Student Hostel (₹80L) &amp; School Vehicles (₹40L)</li>
+                <li>• Expand Navachetana Free Seva &amp; sponsor 100 disadvantaged children</li>
+              </ul>
+              <a href={`/${lang}/donate`} class="inline-block bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-4 py-2.5 rounded-xl">
+                Support Silver Jubilee Projects (80G) →
+              </a>
+            </div>
+          </div>
+        </section>
+
+        {/* 12 Specialities of Our School */}
+        <section class="bg-white rounded-3xl p-7 sm:p-9 border border-slate-200 shadow-sm">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">WHAT MAKES JNANAVAHINI UNIQUE</p>
+          <h2 class="font-heading text-2xl font-bold text-forest-900 mt-1 mb-6">12 Specialities of Our School</h2>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {specialities.map((sp, i) => (
+              <div class="bg-cream rounded-xl p-3.5 border border-slate-200/80 flex items-start gap-3">
+                <span class="w-7 h-7 rounded-lg bg-saffron-100 text-saffron-700 font-bold text-xs flex items-center justify-center shrink-0">
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                <p class="text-xs text-slate-700 leading-relaxed">{sp}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 6 Socio-Educational & Community Service Initiatives */}
+        <section class="bg-forest-50/70 rounded-3xl p-7 sm:p-9 border border-forest-200/70">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">BEYOND THE CLASSROOM • SEVA VAHINI TRUST (R.)</p>
+          <h2 class="font-heading text-2xl font-bold text-forest-900 mt-1 mb-2">Socio-Educational &amp; Community Service Initiatives</h2>
+          <p class="text-xs sm:text-sm text-slate-600 mb-6">Founded in 2005 to guide citizens dedicated to serving society and the nation through continuous cultural, health, and community empowerment programmes across Koppa.</p>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {trustInitiatives.map((init) => (
+              <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
+                <h3 class="font-heading font-bold text-forest-900 text-base mb-1.5">{init.title}</h3>
+                <p class="text-xs text-slate-600 leading-relaxed">{init.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Governance & Academic Leadership */}
+        <section class="bg-white rounded-3xl p-7 sm:p-9 border border-slate-200 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-saffron-700">GOVERNANCE &amp; ACADEMIC LEADERSHIP</p>
+              <h2 class="font-heading text-2xl font-bold text-forest-900 mt-1">Seva Vahini Trust &amp; Jnanavahini Education Society</h2>
+            </div>
+            <a href={`/${lang}/faculty`} class="text-xs font-bold bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 px-4 py-2 rounded-xl">
+              Meet Our Faculty &amp; Staff →
+            </a>
+          </div>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {LEADERSHIP_ROSTER.map((p) => (
+              <div class="bg-cream rounded-xl p-4 border border-slate-200/80">
+                <div class="font-bold text-forest-900 text-sm">{lang === 'kn' ? p.nameKn : p.nameEn}</div>
+                <div class="text-xs text-slate-600 mt-1">{lang === 'kn' ? p.roleKn : p.roleEn}</div>
+              </div>
+            ))}
+          </div>
         </section>
       </div>
     </PublicLayout>,
@@ -957,7 +1255,9 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
     >
       <div class="flex items-center justify-between mb-6">
         <h1 class="font-heading text-3xl font-bold text-forest-900">{t(lang, 'nav.events')}</h1>
-        <a href={`/${lang}/calendar.ics`} class="text-sm font-semibold text-forest-800 underline">Download .ics</a>
+        <a href={`/${lang}/calendar.ics`} class="text-sm font-semibold text-forest-800 underline">
+          {lang === 'kn' ? 'ಕ್ಯಾಲೆಂಡರ್ ಡೌನ್‌ಲೋಡ್ (.ics)' : 'Download .ics'}
+        </a>
       </div>
       <div class="mb-6 bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
         <img src="/assets/images/silver_jubilee_banner.jpg" alt="Rajatha Jnana Sambhrama 2026-27" class="w-full max-h-60 object-cover" />
@@ -966,7 +1266,9 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
         {events.map((ev) => (
           <article class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <h2 class="text-lg font-bold text-forest-900">{ev.title}</h2>
-            <p class="text-xs text-saffron-700 font-semibold mt-1">{ev.starts_at} · {ev.location}</p>
+            <p class="text-xs text-saffron-700 font-semibold mt-1">
+              {formatEventDate(ev.starts_at, lang)} · {ev.location}
+            </p>
             <p class="text-sm text-slate-700 mt-2">{ev.description}</p>
           </article>
         ))}
@@ -1167,28 +1469,115 @@ publicRoutes.get('/:lang{(en|kn)}/downloads', (c) => {
 publicRoutes.get('/:lang{(en|kn)}/contact', (c) => {
   const lang = parseLang(c.req.param('lang'));
   return c.html(
-    <PublicLayout nonce={c.get('cspNonce') ?? ''} meta={{ lang, title: t(lang, 'contact.title'), description: SITE_CONFIG.institution.address, pathWithoutLang: '/contact', siteUrl: getSiteUrl(c.env) }}>
-      <h1 class="font-heading text-3xl font-bold text-forest-900 mb-6">{t(lang, 'contact.title')}</h1>
-      <div class="grid md:grid-cols-3 gap-5">
-        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-          <h2 class="font-bold text-forest-900 mb-2">{t(lang, 'contact.school_office')}</h2>
-          <p class="text-sm"><a class="underline" href={`mailto:${SITE_CONFIG.contacts.school.email}`}>{SITE_CONFIG.contacts.school.email}</a></p>
-          <p class="text-xs text-slate-600 mt-2">Daily Timings: 9:30 AM (Morning Prayer &amp; 8 Periods)</p>
+    <PublicLayout
+      nonce={c.get('cspNonce') ?? ''}
+      fullBleed={true}
+      meta={{ lang, title: t(lang, 'contact.title'), description: SITE_CONFIG.institution.address, pathWithoutLang: '/contact', siteUrl: getSiteUrl(c.env) }}
+    >
+      {/* Forest-Green Contact & Location Header matching v1 */}
+      <section class="bg-forest-900 text-white py-10 border-b-4 border-saffron-500">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div class="text-xs text-forest-200/80 mb-2">
+            <a href={`/${lang}/`} class="hover:text-white">{t(lang, 'nav.home')}</a> / <span class="text-saffron-400 font-semibold">{t(lang, 'nav.contact')}</span>
+          </div>
+          <p class="text-[11px] font-bold uppercase tracking-widest text-saffron-400">VISIT OUR CAMPUS</p>
+          <h1 class="font-heading text-3xl sm:text-4xl font-bold mt-1">{t(lang, 'contact.title')}</h1>
         </div>
-        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-          <h2 class="font-bold text-forest-900 mb-2">{t(lang, 'contact.puc_office')}</h2>
-          <p class="text-sm mb-2"><a class="underline" href={`mailto:${SITE_CONFIG.contacts.puc.email}`}>{SITE_CONFIG.contacts.puc.email}</a></p>
-          <ul class="text-sm space-y-1">
+      </section>
+
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+        {/* Address + Interactive Google Map matching v1 */}
+        <div class="grid lg:grid-cols-12 gap-8 items-start">
+          <div class="lg:col-span-5 space-y-5">
+            <p class="text-sm text-slate-700 leading-relaxed">
+              {lang === 'kn'
+                ? 'ಚಿಕ್ಕಮಗಳೂರು ಜಿಲ್ಲೆಯ ಕೊಪ್ಪದ ಮಲೆನಾಡು ಪರಿಸರದಲ್ಲಿದೆ. ಪ್ರವೇಶಾತಿ, CSR ಪಾಲುದಾರಿಕೆ ಅಥವಾ ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳ ಭೇಟಿಗಾಗಿ ನಮ್ಮ ಕ್ಯಾಂಪಸ್ ಕಚೇರಿಗೆ ಭೇಟಿ ನೀಡಿ.'
+                : 'Located in the serene Malnad hills of Koppa, Chikkamagaluru District. Visit our campus office for admissions, CSR partnerships, or alumni visits.'}
+            </p>
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4 text-sm">
+              <div>
+                <div class="font-bold text-forest-900">{lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ವಿಳಾಸ' : 'Campus Address'}</div>
+                <p class="text-slate-600 mt-0.5">{SITE_CONFIG.institution.address}</p>
+                <p class="text-xs text-slate-500 mt-1">Daily Timings: 9:30 AM (Morning Prayer &amp; 8 Periods)</p>
+              </div>
+              <div>
+                <div class="font-bold text-forest-900">{lang === 'kn' ? 'ಅಧಿಕೃತ ಇಮೇಲ್‌ಗಳು' : 'Official Emails'}</div>
+                <ul class="mt-1 space-y-1 text-slate-700">
+                  <li>Trust (80G/CSR): <a class="underline text-forest-800" href={`mailto:${SITE_CONFIG.contacts.trust.email}`}>{SITE_CONFIG.contacts.trust.email}</a></li>
+                  <li>School Office: <a class="underline text-forest-800" href={`mailto:${SITE_CONFIG.contacts.school.email}`}>{SITE_CONFIG.contacts.school.email}</a></li>
+                  <li>PU College: <a class="underline text-forest-800" href={`mailto:${SITE_CONFIG.contacts.puc.email}`}>{SITE_CONFIG.contacts.puc.email}</a></li>
+                </ul>
+              </div>
+              <div>
+                <div class="font-bold text-forest-900">{lang === 'kn' ? 'ಅಧಿಕೃತ ವೆಬ್‌ಸೈಟ್' : 'Official Website'}</div>
+                <p class="text-slate-600 mt-0.5">jnanavahinikoppa.in</p>
+              </div>
+            </div>
+
+            <a
+              href={GMAPS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-2 bg-forest-800 hover:bg-forest-900 text-white text-sm font-semibold px-5 py-2.5 rounded-xl shadow-sm transition-colors"
+            >
+              <svg class="w-4 h-4 text-saffron-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="3 11 22 2 13 21 11 13 3 11" />
+              </svg>
+              <span>{lang === 'kn' ? 'ಗೂಗಲ್ ಮ್ಯಾಪ್ಸ್‌ನಲ್ಲಿ ತೆರೆಯಿರಿ' : 'Open in Google Maps'}</span>
+            </a>
+          </div>
+
+          <div class="lg:col-span-7 bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm h-[360px]">
+            <iframe
+              title="Jnanavahini / Nachiketha Campus Map — Koppa"
+              src={GMAPS_EMBED_URL}
+              class="w-full h-full border-0"
+              loading="lazy"
+              referrerpolicy="no-referrer-when-downgrade"
+            />
+          </div>
+        </div>
+
+        {/* Dark Forest-Green PU College Admission Inquiries Bar matching v1 */}
+        <section class="bg-forest-900 text-white rounded-3xl p-6 sm:p-8 shadow-lg space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-widest text-saffron-400">JNANAVAHINI PU COLLEGE (+2) • SCIENCE (PCMB/PCMC) &amp; COMMERCE (EBCA)</p>
+              <h2 class="font-heading text-2xl font-bold mt-1">
+                {lang === 'kn' ? 'ಪಿಯು ಕಾಲೇಜು ಪ್ರವೇಶಾತಿ ವಿಚಾರಣೆ' : 'PU College Admission Inquiries'}
+              </h2>
+            </div>
+            <a
+              href={`mailto:${SITE_CONFIG.contacts.puc.email}`}
+              class="inline-flex items-center gap-2 bg-forest-800 hover:bg-forest-700 border border-forest-700 text-forest-100 text-xs font-semibold px-4 py-2 rounded-xl"
+            >
+              {SITE_CONFIG.contacts.puc.email}
+            </a>
+          </div>
+
+          <div class="grid sm:grid-cols-3 gap-4">
             {SITE_CONFIG.contacts.puc.staff.map((s) => (
-              <li>{s.name}: <a class="underline" href={`tel:${s.phone}`}>{s.phone}</a></li>
+              <a
+                href={`tel:${s.phone}`}
+                class="bg-forest-800/80 hover:bg-forest-800 border border-forest-700 rounded-2xl p-4 flex items-center gap-3 transition-colors"
+              >
+                <span class="w-9 h-9 rounded-xl bg-saffron-500/20 text-saffron-400 flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                  </svg>
+                </span>
+                <div>
+                  <div class="font-bold text-sm text-white">{s.name}</div>
+                  <div class="text-xs text-forest-200 font-mono">{s.phone}</div>
+                </div>
+              </a>
             ))}
-          </ul>
-        </div>
-        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-          <h2 class="font-bold text-forest-900 mb-2">{t(lang, 'contact.trust_office')}</h2>
-          <p class="text-sm"><a class="underline" href={`mailto:${SITE_CONFIG.contacts.trust.email}`}>{SITE_CONFIG.contacts.trust.email}</a></p>
-          <p class="text-xs text-slate-600 mt-2">80G • 12A • CSR · Navachetana &amp; Silver Jubilee Seva</p>
-        </div>
+          </div>
+
+          <p class="text-xs text-saffron-300 font-medium">
+            ★ {lang === 'kn' ? 'SSLC ಪರೀಕ್ಷೆಯಲ್ಲಿ 95% ಕ್ಕಿಂತ ಹೆಚ್ಚು ಅಂಕ ಪಡೆದ ವಿದ್ಯಾರ್ಥಿಗಳಿಗೆ ಪಿಯು ಕಾಲೇಜು ಶುಲ್ಕ ರಿಯಾಯಿತಿ ಲಭ್ಯ.' : 'Merit fee concession available for students scoring above 95% in 10th Board (SSLC) exams.'}
+          </p>
+        </section>
       </div>
     </PublicLayout>,
   );
