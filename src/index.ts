@@ -8,6 +8,8 @@ import { edgeCache } from './middleware/edge-cache';
 import { seoRoutes } from './routes/seo';
 import { mediaRoutes } from './routes/media';
 import { publicRoutes } from './routes/public';
+import { adminRoutes } from './routes/admin';
+import { runScheduledPublishExpire } from './lib/content';
 
 const app = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
@@ -25,18 +27,15 @@ app.get('/api/health', (c) => {
   });
 });
 
-app.post('/admin/*', (c) => {
-  const session = c.get('session');
-  if (!session) return c.text('Unauthorized', 401);
-  return c.json({ ok: true });
-});
-
 app.get('/', (c) => {
   const acceptLang = c.req.header('Accept-Language') ?? '';
   const target = acceptLang.toLowerCase().includes('kn') ? '/kn/' : '/en/';
   return c.redirect(target, 302);
 });
 
+app.get('/admin/', (c) => c.redirect(c.get('session') ? '/admin' : '/admin/login', 302));
+
+app.route('/admin', adminRoutes);
 app.route('/', seoRoutes);
 app.route('/', mediaRoutes);
 app.route('/', publicRoutes);
@@ -45,7 +44,9 @@ export { app };
 
 export default {
   fetch: app.fetch,
-  async scheduled(_controller: ScheduledController, _env: Env, _ctx: ExecutionContext) {
-    // Phase 4 & Phase 8 cron jobs will be wired here.
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext) {
+    if (controller.cron === '*/15 * * * *' && env.DB) {
+      await runScheduledPublishExpire(env.DB);
+    }
   },
 } satisfies ExportedHandler<Env>;
