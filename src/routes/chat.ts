@@ -20,9 +20,15 @@ const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/jnanavahini_pu_college_
 const DEFAULT_INSTAGRAM_HANDLE = '@jnanavahini_pu_college_koppa';
 const DEFAULT_LANDLINE = '+91 8265 221234';
 
+const HistoryItemSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().trim().min(1).max(1500),
+});
+
 const ChatSchema = z.object({
   message: z.string().trim().min(1, 'Please enter a question.').max(1500, 'Please keep your message under 1,500 characters or ask one question at a time.'),
   lang: z.enum(['en', 'kn']).default('en'),
+  history: z.array(HistoryItemSchema).max(8).optional().default([]),
 });
 
 // Lightweight per-IP sliding window rate limiter (12 requests / 60s)
@@ -229,7 +235,13 @@ chatRoutes.post('/api/chat', async (c) => {
     return c.json({ error: firstErr }, 400);
   }
 
-  const { message } = parsed.data;
+  const { message, history } = parsed.data;
+  const recentHistory = history.slice(-6);
+  const prevUserTurn = [...recentHistory].reverse().find((h) => h.role === 'user')?.content ?? '';
+  const isFollowUp =
+    recentHistory.length > 0 &&
+    (message.length <= 70 || /\b(that|it|this|those|them|there|same|above|also|what about)\b|ಅದರ|ಅಲ್ಲಿ|ಅದಕ್ಕೆ/i.test(message));
+  const retrievalQuery = isFollowUp && prevUserTurn ? `${prevUserTurn} ${message}` : message;
   const hasKannadaScript = /[\u0C80-\u0CFF]/.test(message);
   const lang = hasKannadaScript ? 'kn' : parseLang(parsed.data.lang);
 
@@ -401,8 +413,10 @@ chatRoutes.post('/api/chat', async (c) => {
     }
   }
 
-  // 5. Zero-neuron deterministic intent shortcut (0 LLM calls)
-  const shortcut = matchZeroNeuronShortcut(message, lang);
+  // 5. Zero-neuron deterministic intent shortcut (0 LLM calls; bypass static shortcut on referential follow-ups so LLM uses history)
+  const isReferentialFollowUp =
+    recentHistory.length > 0 && /\b(that|it|this|those|them|there|same|above|for\s+that|about\s+that)\b|ಅದರ|ಅದಕ್ಕೆ/i.test(message);
+  const shortcut = isReferentialFollowUp ? null : matchZeroNeuronShortcut(message, lang);
   if (shortcut) {
     const usageId = await logAiUsage(c.env?.DB, {
       modelId: `shortcut:${shortcut.intent}`,
@@ -421,7 +435,7 @@ chatRoutes.post('/api/chat', async (c) => {
   }
 
   // 6. Retrieve FTS5 context + check daily neuron cap (90% threshold)
-  const hits = c.env?.DB ? await searchContent(c.env.DB, message, lang, 6) : [];
+  const hits = c.env?.DB ? await searchContent(c.env.DB, retrievalQuery, lang, 6) : [];
   let usedToday = 0;
   if (c.env?.DB) {
     const row = await c.env.DB.prepare('SELECT COALESCE(SUM(neurons_est), 0) AS total FROM ai_usage WHERE day_ist = ?')
@@ -586,6 +600,7 @@ chatRoutes.post('/api/chat', async (c) => {
         {
           messages: [
             { role: 'system', content: systemPrompt },
+            ...recentHistory.map((h) => ({ role: h.role, content: h.content.slice(0, 600) })),
             { role: 'user', content: message },
           ],
           temperature: 0.1,
