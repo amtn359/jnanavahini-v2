@@ -49,6 +49,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: 'INBOX & SECURITY',
     items: [
+      { key: 'messages', href: '/admin/messages', label: 'Messages & Privacy', icon: 'M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4' },
       { key: 'leads', href: '/admin/leads', label: 'Admissions CRM', icon: 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
       { key: 'alumni', href: '/admin/alumni', label: 'Alumni Directory', icon: 'M12 14l9-5-9-5-9 5 9 5zm0 0l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z' },
       { key: 'users', href: '/admin/users', label: 'Users & Security', icon: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z' },
@@ -87,7 +88,7 @@ export const AdminLayout: FC<PropsWithChildren<AdminLayoutProps>> = ({ title, se
       <body class="bg-slate-100 text-slate-900 antialiased min-h-screen flex flex-col">
         {/* Top Dark Forest-Green Workspace Header (v1 Signature) */}
         <header class="bg-forest-900 text-white border-b border-forest-800 sticky top-0 z-40 shadow-sm">
-          <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div class="max-w-[1520px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
             <a href={session ? '/admin' : '/en/'} class="flex items-center gap-3 min-w-0">
               <span class="w-9 h-9 rounded-xl bg-forest-800 border border-saffron-400/40 flex items-center justify-center text-saffron-400 shrink-0">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
@@ -128,8 +129,8 @@ export const AdminLayout: FC<PropsWithChildren<AdminLayoutProps>> = ({ title, se
         </header>
 
         {session ? (
-          <div class="max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 flex-1">
-            <div class="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col lg:flex-row min-h-[calc(100vh-6.5rem)]">
+          <div class="max-w-[1520px] w-full mx-auto px-3 sm:px-6 py-4 flex-1">
+            <div class="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-x-clip flex flex-col lg:flex-row min-h-[calc(100vh-6rem)]">
               {/* Mobile Collapsible Admin Menu (< lg) */}
               <details class="lg:hidden bg-slate-50 border-b border-slate-200">
                 <summary class="cursor-pointer list-none px-4 py-3 flex items-center justify-between gap-3 text-xs font-bold text-forest-900 select-none">
@@ -156,6 +157,7 @@ export const AdminLayout: FC<PropsWithChildren<AdminLayoutProps>> = ({ title, se
                             return (
                               <a
                                 href={item.href}
+                                aria-current={isActive ? 'page' : undefined}
                                 class={
                                   isActive
                                     ? 'px-2.5 py-2 rounded-lg text-xs font-semibold bg-forest-900 text-white truncate'
@@ -174,7 +176,7 @@ export const AdminLayout: FC<PropsWithChildren<AdminLayoutProps>> = ({ title, se
               </details>
 
               {/* Desktop Sticky Left Sidebar (lg+) */}
-              <aside class="hidden lg:flex w-64 shrink-0 bg-slate-50/90 border-r border-slate-200 flex-col lg:sticky lg:top-0 lg:self-start lg:max-h-screen">
+              <aside class="hidden lg:flex w-64 shrink-0 bg-slate-50/90 border-r border-slate-200 rounded-l-2xl flex-col lg:sticky lg:top-[3.75rem] lg:self-start lg:max-h-[calc(100vh-4.25rem)]">
                 <div class="p-4 border-b border-slate-200 bg-white/60 flex items-center justify-between gap-2">
                   <div class="min-w-0">
                     <div class="text-xs font-semibold text-slate-800 truncate" title={session.user.email}>
@@ -216,10 +218,11 @@ export const AdminLayout: FC<PropsWithChildren<AdminLayoutProps>> = ({ title, se
                               <li class="shrink-0">
                                 <a
                                   href={item.href}
+                                  aria-current={isActive ? 'page' : undefined}
                                   class={
                                     isActive
-                                      ? 'flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold bg-forest-900 text-white shadow-sm'
-                                      : 'flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-200/60 hover:text-forest-900 transition-colors'
+                                      ? 'flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-semibold bg-forest-900 text-white shadow-sm'
+                                      : 'flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-slate-700 hover:bg-slate-200/60 hover:text-forest-900 transition-colors'
                                   }
                                 >
                                   <svg class="w-4 h-4 shrink-0 opacity-85" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
@@ -249,7 +252,7 @@ export const AdminLayout: FC<PropsWithChildren<AdminLayoutProps>> = ({ title, se
           </main>
         )}
 
-        {session && <script src="/assets/js/admin-workspace.js" defer />}
+        <script src="/assets/js/admin-workspace.js" defer />
       </body>
     </html>
   );

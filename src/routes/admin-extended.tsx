@@ -54,6 +54,23 @@ function getPastIstDays(days: number): string[] {
 // ---------------------------------------------------------------------------
 // 1. Usage Analytics (Website Traffic + AI & JnanaMitra Neurons)
 // ---------------------------------------------------------------------------
+function formatIstDateTime(iso: string | Date | null | undefined): string {
+  if (!iso) return '';
+  const d = typeof iso === 'string' ? new Date(iso) : iso;
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return (
+    d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }) + ' IST'
+  );
+}
+
 adminExtendedRoutes.get('/analytics', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
   const daysParam = Number(c.req.query('days') ?? '14');
@@ -466,7 +483,7 @@ adminExtendedRoutes.get('/settings', requirePermission('settings:manage'), async
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 class="text-sm font-bold text-red-900">🔴 Event Livestream &amp; YouTube Link</h2>
-              <p class="text-[11px] text-red-700/80">Paste your YouTube Live / Dec 4–5 event stream URL to feature it on the Home page.</p>
+              <p class="text-[11px] text-red-700/80">Paste a YouTube Live or campus event video URL and toggle on to feature it on the Home page.</p>
             </div>
             <label class="inline-flex items-center gap-2 text-xs font-semibold text-red-900 cursor-pointer">
               <input type="checkbox" name="livestream_active" value="1" checked={s.get('livestream_active') === '1'} />
@@ -531,7 +548,7 @@ adminExtendedRoutes.get('/settings', requirePermission('settings:manage'), async
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">PU College Email</label>
-              <input name="pu_email" value={s.get('pu_email') ?? 'jnanavahinipu@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+              <input name="pu_email" type="email" value={s.get('pu_email') ?? 'jnanavahinipu@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">PU Inquiry Contacts</label>
@@ -555,30 +572,30 @@ adminExtendedRoutes.get('/settings', requirePermission('settings:manage'), async
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">School Office Email</label>
-              <input name="school_email" value={s.get('school_email') ?? 'jnanavahinihighschool@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+              <input name="school_email" type="email" value={s.get('school_email') ?? 'jnanavahinihighschool@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">School Office Phone (Optional)</label>
-              <input name="school_phone" value={s.get('school_phone') ?? ''} placeholder="e.g. 08265-221XXX" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+              <label class="block text-xs font-semibold text-slate-700 mb-1">School Office Landline / Phone</label>
+              <input name="school_phone" type="tel" value={s.get('school_phone') ?? '+91 8265 221234'} placeholder="+91 8265 221234" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">Trust / Navachetana Email</label>
-              <input name="trust_email" value={s.get('trust_email') ?? 'sevavahinitrust@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+              <input name="trust_email" type="email" value={s.get('trust_email') ?? 'sevavahinitrust@gmail.com'} class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
             </div>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">Instagram Profile URL</label>
-              <input name="instagram_url" value={s.get('instagram_url') ?? ''} placeholder="https://instagram.com/..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+              <input name="instagram_url" type="url" value={s.get('instagram_url') ?? ''} placeholder="https://instagram.com/..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Channel URL</label>
-              <input name="whatsapp_channel_url" value={s.get('whatsapp_channel_url') ?? ''} placeholder="https://whatsapp.com/channel/..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+              <input name="whatsapp_channel_url" type="url" value={s.get('whatsapp_channel_url') ?? ''} placeholder="https://whatsapp.com/channel/..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">YouTube Channel URL</label>
-              <input name="youtube_channel_url" value={s.get('youtube_channel_url') ?? ''} placeholder="https://youtube.com/@..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+              <input name="youtube_channel_url" type="url" value={s.get('youtube_channel_url') ?? ''} placeholder="https://youtube.com/@..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
             </div>
           </div>
 
@@ -848,10 +865,24 @@ adminExtendedRoutes.get('/knowledge', requirePermission('ai_kb:manage'), async (
         </div>
       </form>
 
-      <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500 mb-3">ACTIVE KNOWLEDGE BASE ARTICLES ({rows.length})</h2>
-      <div class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500">
+          ACTIVE KNOWLEDGE BASE ARTICLES (<span data-list-count="kb">{rows.length}</span>)
+        </h2>
+        <input
+          type="search"
+          data-list-search="kb"
+          placeholder="Search KB articles or tags..."
+          class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white w-56"
+        />
+      </div>
+      <div class="space-y-3" data-list-container="kb">
         {rows.map((kb) => (
-          <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-start justify-between gap-3">
+          <div
+            data-list-item="kb"
+            data-search-text={`${kb.title || ''} ${kb.body || ''} ${kb.tags || ''}`.toLowerCase()}
+            class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-wrap items-start justify-between gap-3"
+          >
             <div class="min-w-0 flex-1">
               <span class="inline-block px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 text-[10px] font-bold uppercase mb-1">
                 {kb.tags || 'GENERAL'}
@@ -951,35 +982,82 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
       <form method="post" action="/admin/faculty" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <select name="category" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
-            <option value="teaching">Teaching Faculty</option>
-            <option value="leadership">Leadership / Principal</option>
-            <option value="support">Support Staff</option>
-            <option value="trust">Seva Vahini Trust</option>
-          </select>
-          <select name="department_id" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
-            <option value="">All / General Campus</option>
-            {departments.map((d) => (
-              <option value={d.id}>{d.name}</option>
-            ))}
-          </select>
-          <input name="qualification" placeholder="Qualification (e.g., M.Sc., B.Ed.)" class="border border-slate-200 rounded-xl px-3 py-2 text-sm" />
-          <input name="sort_order" type="number" value="50" placeholder="Sort order" class="border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          <div>
+            <label for="fac-category" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Staff Category *</label>
+            <select id="fac-category" name="category" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+              <option value="teaching">Teaching Faculty</option>
+              <option value="leadership">Leadership / Principal</option>
+              <option value="support">Support Staff</option>
+              <option value="trust">Seva Vahini Trust</option>
+            </select>
+          </div>
+          <div>
+            <label for="fac-dept" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Wing / Department</label>
+            <select id="fac-dept" name="department_id" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+              <option value="">All / General Campus</option>
+              {departments.map((d) => (
+                <option value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label for="fac-qual" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Qualification</label>
+            <input id="fac-qual" name="qualification" placeholder="e.g., M.Sc., B.Ed." class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="fac-order" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Display Order</label>
+            <input id="fac-order" name="sort_order" type="number" value="50" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+            <p class="text-[10px] text-slate-400 mt-0.5">Lower numbers appear first</p>
+          </div>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <input name="en_name" required placeholder="Full Name in English (e.g., Sri Raghavendra Rao)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
-          <input name="kn_name" placeholder="Full Name in Kannada (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
-          <input name="en_desig" required placeholder="Designation / Subject (e.g., Lecturer – Physics)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
-          <input name="kn_desig" placeholder="Designation in Kannada (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <div>
+            <label for="fac-en-name" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Full Name (English) *</label>
+            <input id="fac-en-name" name="en_name" required placeholder="e.g., Sri Raghavendra Rao" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="fac-kn-name" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Full Name (Kannada)</label>
+            <input id="fac-kn-name" name="kn_name" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="fac-en-desig" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Designation / Subject (English) *</label>
+            <input id="fac-en-desig" name="en_desig" required placeholder="e.g., Lecturer – Physics" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="fac-kn-desig" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Designation (Kannada)</label>
+            <input id="fac-kn-desig" name="kn_desig" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
         </div>
-        <input name="bio" placeholder="Short note or years of service (optional)" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        <div>
+          <label for="fac-bio" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Short Note / Years of Service (optional)</label>
+          <input id="fac-bio" name="bio" placeholder="e.g., 15 years teaching SSLC & PUC Physics" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
         <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
           Save &amp; Publish Profile
         </button>
       </form>
 
-      <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500 mb-3">PUBLISHED FACULTY &amp; STAFF ({people.length})</h2>
-      <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500">
+          PUBLISHED FACULTY &amp; STAFF (<span data-list-count="faculty">{people.length}</span>)
+        </h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            data-list-search="faculty"
+            placeholder="Search name or subject..."
+            class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white w-48"
+          />
+          <select data-list-filter="faculty" data-filter-key="category" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+            <option value="all">All Categories</option>
+            <option value="leadership">Leadership</option>
+            <option value="teaching">Teaching</option>
+            <option value="support">Support</option>
+            <option value="trust">Trust</option>
+          </select>
+        </div>
+      </div>
+      <div class="space-y-2.5" data-list-container="faculty">
         {people.map((p) => {
           const initials = (p.en_name || 'JN')
             .split(/\s+/)
@@ -988,7 +1066,12 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
             .map((w) => w[0]?.toUpperCase() ?? '')
             .join('') || 'JN';
           return (
-            <div class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
+            <div
+              data-list-item="faculty"
+              data-search-text={`${p.en_name || ''} ${p.kn_name || ''} ${p.en_desig || ''} ${p.qual || ''}`.toLowerCase()}
+              data-category={p.category || 'teaching'}
+              class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3"
+            >
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-forest-900 font-bold text-xs flex items-center justify-center shrink-0">
@@ -1017,7 +1100,7 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
                 </form>
               </div>
               <details class="text-xs">
-                <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">✎ Edit Profile</summary>
+                <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">✎ Edit Profile</summary>
                 <form method="post" action={`/admin/faculty/${p.id}/edit`} class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
                   <input type="hidden" name="csrf_token" value={session.csrfToken} />
                   <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -1046,6 +1129,9 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
                     <input name="bio" value={p.bio || ''} placeholder="Short note / years of service" class="flex-1 min-w-[200px] border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
                     <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
                       Save Changes
+                    </button>
+                    <button type="button" data-close-details="1" class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-semibold cursor-pointer">
+                      Cancel
                     </button>
                   </div>
                 </form>
@@ -1135,6 +1221,7 @@ adminExtendedRoutes.post('/faculty/:id/delete', requirePermission('faculty:manag
 adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
   const msg = c.req.query('msg');
+  const err = c.req.query('error');
   const todayIst = getIstDateString();
   const rows = (
     await c.env.DB.prepare(
@@ -1149,33 +1236,46 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
   return c.html(
     <AdminLayout title="Events & Calendar" session={session} activeNav="events">
       {msg && <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>}
+      {err && <div class="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">{err}</div>}
       <h1 class="font-heading text-2xl font-bold text-forest-900 mb-5">Academic Calendar &amp; Events</h1>
 
-      <form method="post" action="/admin/events" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
+      <form method="post" action="/admin/events" data-event-form="1" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div>
-            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Start Date *</label>
-            <input name="start_date" type="date" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+            <label for="ev-start-date" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Start Date *</label>
+            <input id="ev-start-date" name="start_date" type="date" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Start Time (IST)</label>
-            <input name="start_time" type="time" value="10:00" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+            <label for="ev-start-time" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Start Time (IST)</label>
+            <input id="ev-start-time" name="start_time" type="time" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">End Time (IST)</label>
-            <input name="end_time" type="time" value="13:00" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+            <label for="ev-end-time" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">End Time (IST, optional)</label>
+            <input id="ev-end-time" name="end_time" type="time" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Venue</label>
-            <input name="location" value="Jnanavahini Campus, Koppa" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+            <label for="ev-location" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Venue</label>
+            <input id="ev-location" name="location" value="Jnanavahini Campus, Koppa" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <input name="en_title" required placeholder="Event Title in English *" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
-          <input name="kn_title" placeholder="Event Title in Kannada (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
-          <input name="en_desc" placeholder="Short details in English (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
-          <input name="kn_desc" placeholder="Short details in Kannada (optional)" class="border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          <div>
+            <label for="ev-en-title" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Event Title (English) *</label>
+            <input id="ev-en-title" name="en_title" required placeholder="e.g., Annual Science Exhibition" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="ev-kn-title" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Event Title (Kannada)</label>
+            <input id="ev-kn-title" name="kn_title" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="ev-en-desc" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Short Details (English)</label>
+            <input id="ev-en-desc" name="en_desc" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="ev-kn-desc" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Short Details (Kannada)</label>
+            <input id="ev-kn-desc" name="kn_desc" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
           <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
@@ -1188,18 +1288,40 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
         </div>
       </form>
 
-      <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500 mb-3">SCHEDULED EVENTS ({rows.length})</h2>
-      <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500">
+          SCHEDULED EVENTS (<span data-list-count="events">{rows.length}</span>)
+        </h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            data-list-search="events"
+            placeholder="Search events or venue..."
+            class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white w-48"
+          />
+          <select data-list-filter="events" data-filter-key="when" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+            <option value="all">All Events</option>
+            <option value="upcoming">Upcoming</option>
+            <option value="past">Past</option>
+          </select>
+        </div>
+      </div>
+      <div class="space-y-2.5" data-list-container="events">
         {rows.map((ev) => {
           const dateStr = (ev.starts_at || '').slice(0, 10);
-          const startTimeStr = (ev.starts_at || '').slice(11, 16) || '10:00';
-          const endTimeStr = (ev.ends_at || '').slice(11, 16) || '13:00';
+          const startTimeStr = (ev.starts_at || '').slice(11, 16) || '';
+          const endTimeStr = (ev.ends_at || '').slice(11, 16) || '';
           const isPast = dateStr < todayIst;
           return (
-            <div class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
+            <div
+              data-list-item="events"
+              data-search-text={`${ev.en_title || ''} ${ev.kn_title || ''} ${ev.location || ''} ${dateStr}`.toLowerCase()}
+              data-when={isPast ? 'past' : 'upcoming'}
+              class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3"
+            >
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="min-w-0">
-                  <div class="flex items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
                     <span class={isPast ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500' : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800'}>
                       {isPast ? 'PAST' : 'UPCOMING'}
                     </span>
@@ -1210,39 +1332,70 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                       </span>
                     ) : null}
                   </div>
-                  <div class="text-xs text-slate-500 mt-0.5">{ev.location} · {startTimeStr}{ev.ends_at ? `–${endTimeStr}` : ''} IST</div>
+                  <div class="text-xs text-slate-500 mt-0.5">
+                    {ev.location}{startTimeStr ? ` · ${startTimeStr}${endTimeStr ? `–${endTimeStr}` : ''} IST` : ''}
+                  </div>
                 </div>
                 <form method="post" action={`/admin/events/${ev.id}/delete`} class="m-0">
                   <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                  <button type="submit" data-confirm="Remove this event?" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer">
-                    Remove
+                  <button type="submit" data-confirm={`Delete event "${ev.en_title || 'Event'}"?`} class="px-2.5 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-red-700 text-xs font-medium cursor-pointer">
+                    Delete
                   </button>
                 </form>
               </div>
               <details class="text-xs">
-                <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">✎ Edit Event</summary>
-                <form method="post" action={`/admin/events/${ev.id}/edit`} class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+                <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">✎ Edit Event</summary>
+                <form method="post" action={`/admin/events/${ev.id}/edit`} data-event-form="1" class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
                   <input type="hidden" name="csrf_token" value={session.csrfToken} />
                   <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                    <input name="start_date" type="date" required value={dateStr} class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
-                    <input name="start_time" type="time" value={startTimeStr} class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
-                    <input name="end_time" type="time" value={endTimeStr} class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
-                    <input name="location" value={ev.location || ''} placeholder="Venue" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <div>
+                      <label class="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Start Date *</label>
+                      <input name="start_date" type="date" required value={dateStr} class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Start Time (IST)</label>
+                      <input name="start_time" type="time" value={startTimeStr} class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">End Time (IST, optional)</label>
+                      <input name="end_time" type="time" value={endTimeStr} class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Venue</label>
+                      <input name="location" value={ev.location || ''} class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    </div>
                   </div>
                   <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    <input name="en_title" required value={ev.en_title || ''} placeholder="English Title *" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
-                    <input name="kn_title" value={ev.kn_title || ''} placeholder="Kannada Title" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
-                    <input name="en_desc" value={ev.en_desc || ''} placeholder="English details" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
-                    <input name="kn_desc" value={ev.kn_desc || ''} placeholder="Kannada details" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <div>
+                      <label class="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">English Title *</label>
+                      <input name="en_title" required value={ev.en_title || ''} class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Kannada Title</label>
+                      <input name="kn_title" value={ev.kn_title || ''} class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">English Details</label>
+                      <input name="en_desc" value={ev.en_desc || ''} class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Kannada Details</label>
+                      <input name="kn_desc" value={ev.kn_desc || ''} class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    </div>
                   </div>
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
                       <input type="checkbox" name="is_silver_jubilee" value="1" checked={Number(ev.is_silver_jubilee) === 1} />
                       Silver Jubilee Highlight
                     </label>
-                    <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
-                      Save Changes
-                    </button>
+                    <div class="flex items-center gap-2">
+                      <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+                        Save Changes
+                      </button>
+                      <button type="button" data-close-details="1" class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-semibold cursor-pointer">
+                        Cancel
+                      </button>
+                    </div>
                   </div>
                 </form>
               </details>
@@ -1259,8 +1412,12 @@ adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c
   const form = await c.req.parseBody();
   if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
   const startDate = String(form.start_date ?? '').trim();
-  const startTime = String(form.start_time ?? '10:00').trim() || '10:00';
+  const rawStartTime = String(form.start_time ?? '').trim();
+  const startTime = rawStartTime || '10:00';
   const endTime = String(form.end_time ?? '').trim();
+  if (rawStartTime && endTime && endTime <= rawStartTime) {
+    return c.redirect('/admin/events?error=End+time+must+be+after+start+time', 302);
+  }
   const startsAt = `${startDate}T${startTime}:00+05:30`;
   const endsAt = endTime ? `${startDate}T${endTime}:00+05:30` : null;
   const enTitle = String(form.en_title ?? '').trim();
@@ -1290,8 +1447,12 @@ adminExtendedRoutes.post('/events/:id/edit', requirePermission('content:draft'),
   if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
   const id = c.req.param('id');
   const startDate = String(form.start_date ?? '').trim();
-  const startTime = String(form.start_time ?? '10:00').trim() || '10:00';
+  const rawStartTime = String(form.start_time ?? '').trim();
+  const startTime = rawStartTime || '10:00';
   const endTime = String(form.end_time ?? '').trim();
+  if (rawStartTime && endTime && endTime <= rawStartTime) {
+    return c.redirect('/admin/events?error=End+time+must+be+after+start+time', 302);
+  }
   const startsAt = `${startDate}T${startTime}:00+05:30`;
   const endsAt = endTime ? `${startDate}T${endTime}:00+05:30` : null;
   const enTitle = String(form.en_title ?? '').trim();
@@ -1340,7 +1501,7 @@ adminExtendedRoutes.get('/users', async (c) => {
         .map((o) => ({
           key: o.key,
           sizeKb: Math.max(1, Math.round(o.size / 1024)),
-          uploaded: o.uploaded ? o.uploaded.toISOString().slice(0, 16).replace('T', ' ') : '',
+          uploaded: o.uploaded ? formatIstDateTime(o.uploaded) : '',
         }))
         .sort((a, b) => b.key.localeCompare(a.key));
     } catch {
@@ -1415,16 +1576,28 @@ adminExtendedRoutes.get('/users', async (c) => {
               <form method="post" action="/admin/users/create" class="pt-3 border-t border-slate-100 space-y-2.5">
                 <input type="hidden" name="csrf_token" value={session.csrfToken} />
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input name="full_name" required placeholder="Staff Name" class="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
-                  <select name="role" class="border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
-                    <option value="editor">Editor (Notices, Events, Gallery)</option>
-                    <option value="admissions">Admissions Staff (CRM only)</option>
-                    {session.user.role === 'owner' && <option value="admin">Admin (Full CMS + Editors)</option>}
-                  </select>
+                  <div>
+                    <label for="new-staff-name" class="block text-[11px] font-semibold text-slate-600 mb-1">Full Name *</label>
+                    <input id="new-staff-name" name="full_name" required placeholder="e.g., Smt. Kavitha" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+                  </div>
+                  <div>
+                    <label for="new-staff-role" class="block text-[11px] font-semibold text-slate-600 mb-1">Role *</label>
+                    <select id="new-staff-role" name="role" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+                      <option value="editor">Editor (Notices, Events, Gallery)</option>
+                      <option value="admissions">Admissions Staff (CRM &amp; Messages)</option>
+                      {session.user.role === 'owner' && <option value="admin">Admin (Full CMS + Editors)</option>}
+                    </select>
+                  </div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input name="email" type="email" required placeholder="staff@jnanavahinikoppa.in" class="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
-                  <input name="password" type="password" required minlength={MIN_PASSWORD_LENGTH} placeholder={`Password (min ${MIN_PASSWORD_LENGTH} chars)`} class="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+                  <div>
+                    <label for="new-staff-email" class="block text-[11px] font-semibold text-slate-600 mb-1">Staff Email *</label>
+                    <input id="new-staff-email" name="email" type="email" required placeholder="staff@example.com" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+                  </div>
+                  <div>
+                    <label for="new-staff-pw" class="block text-[11px] font-semibold text-slate-600 mb-1">Initial Password (min {MIN_PASSWORD_LENGTH} chars) *</label>
+                    <input id="new-staff-pw" name="password" type="password" required minlength={MIN_PASSWORD_LENGTH} placeholder="Min 12 characters" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+                  </div>
                 </div>
                 <button type="submit" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
                   + Add Staff Account
@@ -1474,7 +1647,7 @@ adminExtendedRoutes.get('/users', async (c) => {
                   <div class="flex items-center justify-between gap-2 text-xs bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
                     <span class="font-mono text-forest-900 truncate">{bk.key}</span>
                     <div class="flex items-center gap-3 shrink-0">
-                      <span class="text-slate-500">{bk.sizeKb} KB · {bk.uploaded} UTC</span>
+                      <span class="text-slate-500">{bk.sizeKb} KB · {bk.uploaded}</span>
                       <a href={`/admin/users/backups/download?key=${encodeURIComponent(bk.key)}`} class="font-bold text-forest-800 hover:underline">
                         Download ↓
                       </a>

@@ -406,4 +406,97 @@
       btn.textContent = orig;
     }
   });
+  // 8. Show / Hide Password Toggle (Login page)
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-toggle-password]');
+    if (!btn) return;
+    var targetId = btn.getAttribute('data-toggle-password');
+    var input = targetId ? document.getElementById(targetId) : null;
+    if (!input) return;
+    var show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.textContent = show ? 'Hide' : 'Show';
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  });
+
+  // 9. Cancel button inside inline <details> edit panels
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-close-details]');
+    if (!btn) return;
+    var details = btn.closest('details');
+    if (details) details.removeAttribute('open');
+  });
+
+  // 10. Universal List Search & Filter Toolbars
+  function applyListFilters(scope) {
+    var container = document.querySelector('[data-list-container="' + scope + '"]');
+    if (!container) return;
+    var searchEl = document.querySelector('[data-list-search="' + scope + '"]');
+    var q = (searchEl && searchEl.value ? searchEl.value : '').trim().toLowerCase();
+    var filterEls = Array.from(document.querySelectorAll('[data-list-filter="' + scope + '"]'));
+    var items = Array.from(container.querySelectorAll('[data-list-item="' + scope + '"]'));
+    var visible = 0;
+    items.forEach(function (el) {
+      var text = el.getAttribute('data-search-text') || '';
+      var ok = !q || text.indexOf(q) !== -1;
+      if (ok) {
+        for (var i = 0; i < filterEls.length; i++) {
+          var key = filterEls[i].getAttribute('data-filter-key');
+          var val = filterEls[i].value || 'all';
+          if (val !== 'all' && key) {
+            if ((el.getAttribute('data-' + key) || '') !== val) {
+              ok = false;
+              break;
+            }
+          }
+        }
+      }
+      el.classList.toggle('hidden', !ok);
+      if (ok) visible++;
+    });
+    var countEl = document.querySelector('[data-list-count="' + scope + '"]');
+    if (countEl) countEl.textContent = String(visible);
+  }
+
+  document.querySelectorAll('[data-list-search]').forEach(function (inp) {
+    inp.addEventListener('input', function () {
+      applyListFilters(inp.getAttribute('data-list-search'));
+    });
+  });
+  document.querySelectorAll('[data-list-filter]').forEach(function (sel) {
+    sel.addEventListener('change', function () {
+      applyListFilters(sel.getAttribute('data-list-filter'));
+    });
+  });
+
+  // 11. Client-side Event End Time > Start Time Validation
+  document.addEventListener('submit', function (e) {
+    var form = e.target && e.target.closest ? e.target.closest('form[data-event-form]') : null;
+    if (!form) return;
+    var st = form.querySelector('input[name="start_time"]');
+    var et = form.querySelector('input[name="end_time"]');
+    if (st && et && st.value && et.value && et.value <= st.value) {
+      e.preventDefault();
+      window.alert('End time must be after start time.');
+      et.focus();
+    }
+  });
+
+  // 12. Unsaved-Changes Warning on Admin Forms
+  var isDirty = false;
+  document.addEventListener('input', function (e) {
+    var form = e.target && e.target.closest ? e.target.closest('form') : null;
+    if (!form) return;
+    if ((form.method || '').toLowerCase() === 'get') return;
+    if (form.action && form.action.indexOf('/admin/login') !== -1) return;
+    isDirty = true;
+  });
+  document.addEventListener('submit', function () {
+    isDirty = false;
+  });
+  window.addEventListener('beforeunload', function (e) {
+    if (!isDirty) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
 })();

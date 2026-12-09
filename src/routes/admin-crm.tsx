@@ -15,14 +15,14 @@ adminCrmRoutes.get('/leads', requirePermission('crm:read'), async (c) => {
   const rows = stageFilter
     ? (
         await c.env.DB.prepare(
-          'SELECT id, ref_code, student_name, parent_name, phone, wing_slug, village, bus_needed, hostel_needed, stage, staff_notes, created_at FROM leads WHERE stage = ? ORDER BY created_at DESC LIMIT 100',
+          "SELECT id, ref_code, student_name, parent_name, phone, wing_slug, village, bus_needed, hostel_needed, stage, staff_notes, created_at FROM leads WHERE (kind IS NULL OR kind != 'contact') AND stage = ? ORDER BY created_at DESC LIMIT 100",
         )
           .bind(stageFilter)
           .all<Record<string, string>>()
       ).results ?? []
     : (
         await c.env.DB.prepare(
-          'SELECT id, ref_code, student_name, parent_name, phone, wing_slug, village, bus_needed, hostel_needed, stage, staff_notes, created_at FROM leads ORDER BY created_at DESC LIMIT 100',
+          "SELECT id, ref_code, student_name, parent_name, phone, wing_slug, village, bus_needed, hostel_needed, stage, staff_notes, created_at FROM leads WHERE (kind IS NULL OR kind != 'contact') ORDER BY created_at DESC LIMIT 100",
         ).all<Record<string, string>>()
       ).results ?? [];
 
@@ -52,16 +52,43 @@ adminCrmRoutes.get('/leads', requirePermission('crm:read'), async (c) => {
 
       <div id="ai-leads-summary-box" class="hidden mb-5 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed" />
 
+      {rows.length > 0 && (
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div class="text-xs font-semibold text-slate-600">
+            Showing <span data-list-count="leads">{rows.length}</span> inquiries
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              data-list-search="leads"
+              placeholder="Search student, parent, phone, village..."
+              class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white w-60"
+            />
+            <select data-list-filter="leads" data-filter-key="stage" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+              <option value="all">All Stages</option>
+              {LEAD_STAGES.map((st) => (
+                <option value={st}>{st}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
       {rows.length === 0 ? (
         <div class="p-8 rounded-2xl border border-dashed border-slate-300 text-center text-xs text-slate-500">
           No admission inquiries submitted yet.
         </div>
       ) : (
-        <div class="space-y-3.5">
+        <div class="space-y-3.5" data-list-container="leads">
           {rows.map((l) => {
             const cleanPhone = (l.phone ?? '').replace(/\D/g, '').slice(-10);
             return (
-              <div class="bg-white p-4 rounded-2xl border border-slate-200 text-sm">
+              <div
+                data-list-item="leads"
+                data-search-text={`${l.ref_code || ''} ${l.student_name || ''} ${l.parent_name || ''} ${l.phone || ''} ${l.village || ''} ${l.wing_slug || ''}`.toLowerCase()}
+                data-stage={l.stage || 'new'}
+                class="bg-white p-4 rounded-2xl border border-slate-200 text-sm"
+              >
                 <div class="flex flex-wrap justify-between gap-2 mb-1.5">
                   <strong class="text-forest-900">{l.ref_code} · {l.student_name} ({l.wing_slug || 'General'})</strong>
                   <span class="text-[11px] font-bold uppercase bg-emerald-50 text-forest-900 border border-emerald-200 px-2.5 py-0.5 rounded-full">
@@ -133,7 +160,7 @@ adminCrmRoutes.post('/leads/:id/stage', requirePermission('crm:write'), async (c
 adminCrmRoutes.get('/leads/export.csv', requirePermission('crm:export'), async (c) => {
   const rows = (
     await c.env.DB.prepare(
-      'SELECT ref_code, student_name, parent_name, phone, wing_slug, village, bus_needed, hostel_needed, stage, created_at FROM leads ORDER BY created_at DESC',
+      "SELECT ref_code, student_name, parent_name, phone, wing_slug, village, bus_needed, hostel_needed, stage, created_at FROM leads WHERE (kind IS NULL OR kind != 'contact') ORDER BY created_at DESC",
     ).all<Record<string, unknown>>()
   ).results ?? [];
   const headers = ['ref_code', 'student_name', 'parent_name', 'phone', 'wing_slug', 'village', 'bus_needed', 'hostel_needed', 'stage', 'created_at'];
@@ -398,4 +425,187 @@ adminCrmRoutes.get('/alumni/export.csv', requirePermission('crm:export'), async 
       'Content-Disposition': 'attachment; filename="jnanavahini-alumni.csv"',
     },
   });
+});
+
+
+// ---------------------------------------------------------------------------
+// Messages & DPDP Photo-Removal Inbox (reads leads WHERE kind = 'contact')
+// ---------------------------------------------------------------------------
+adminCrmRoutes.get('/messages', requirePermission('crm:read'), async (c) => {
+  const session = c.get('session')!;
+  const msg = c.req.query('msg') ?? '';
+  const rows =
+    (
+      await c.env.DB.prepare(
+        `SELECT id, ref_code, parent_name, phone, email, source, message, stage, staff_notes, created_at
+         FROM leads
+         WHERE kind = 'contact'
+         ORDER BY CASE WHEN source = 'contact:photo-removal' AND stage != 'closed' THEN 0 ELSE 1 END, created_at DESC
+         LIMIT 150`,
+      ).all<Record<string, string>>()
+    ).results ?? [];
+
+  const photoRemovalOpen = rows.filter((r) => r.source === 'contact:photo-removal' && r.stage !== 'closed').length;
+
+  function topicLabel(src: string | undefined): string {
+    const t = (src || '').replace(/^contact:/, '');
+    if (t === 'photo-removal') return 'DPDP Photo / Data Removal';
+    if (t === 'csr-80g') return '80G Receipt / CSR';
+    if (t === 'alumni') return 'Poorvachatra Parishat (Alumni)';
+    return 'General Enquiry';
+  }
+
+  return c.html(
+    <AdminLayout title="Messages & Privacy Inbox" session={session} activeNav="messages">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 class="font-heading text-2xl font-bold text-forest-900">
+            Messages &amp; Privacy Inbox (<span data-list-count="messages">{rows.length}</span>)
+          </h1>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Public Contact Form messages, 80G/CSR inquiries, and DPDP 2023 photo-removal requests.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            data-list-search="messages"
+            placeholder="Search name, phone, message..."
+            class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white w-56"
+          />
+          <select data-list-filter="messages" data-filter-key="topic" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+            <option value="all">All Topics</option>
+            <option value="photo-removal">Photo Removal (DPDP)</option>
+            <option value="csr-80g">80G / CSR</option>
+            <option value="alumni">Alumni</option>
+            <option value="general">General</option>
+          </select>
+          <select data-list-filter="messages" data-filter-key="status" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+            <option value="all">All Statuses</option>
+            <option value="new">New</option>
+            <option value="in_progress">In Progress</option>
+            <option value="closed">Closed</option>
+          </select>
+        </div>
+      </div>
+
+      {msg && <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>}
+
+      {photoRemovalOpen > 0 && (
+        <div class="mb-5 p-4 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <strong>⚠ {photoRemovalOpen} open DPDP Photo-Removal request{photoRemovalOpen === 1 ? '' : 's'}</strong> — respond promptly and remove or set matching photos to Pending Consent in{' '}
+            <a href="/admin/media" class="underline font-bold">Photos &amp; Videos</a>.
+          </div>
+        </div>
+      )}
+
+      {rows.length === 0 ? (
+        <div class="p-8 rounded-2xl border border-dashed border-slate-300 text-center text-xs text-slate-500">
+          No contact or photo-removal messages received yet.
+        </div>
+      ) : (
+        <div class="space-y-3.5" data-list-container="messages">
+          {rows.map((m) => {
+            const topic = (m.source || 'contact:general').replace(/^contact:/, '');
+            const isPhotoRemoval = topic === 'photo-removal';
+            const cleanPhone = (m.phone ?? '').replace(/\D/g, '').slice(-10);
+            const status = m.stage || 'new';
+            return (
+              <div
+                data-list-item="messages"
+                data-search-text={`${m.ref_code || ''} ${m.parent_name || ''} ${m.phone || ''} ${m.email || ''} ${m.message || ''}`.toLowerCase()}
+                data-topic={topic}
+                data-status={status}
+                class={
+                  isPhotoRemoval && status !== 'closed'
+                    ? 'bg-red-50/40 p-4 rounded-2xl border-2 border-red-300 space-y-3'
+                    : 'bg-white p-4 rounded-2xl border border-slate-200 space-y-3'
+                }
+              >
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span
+                        class={
+                          isPhotoRemoval
+                            ? 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-red-600 text-white'
+                            : 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-forest-50 text-forest-900 border border-forest-200'
+                        }
+                      >
+                        {topicLabel(m.source)}
+                      </span>
+                      <span class="font-mono text-xs font-bold text-slate-500">{m.ref_code}</span>
+                      <span class="text-sm font-bold text-slate-900">{m.parent_name || 'Visitor'}</span>
+                    </div>
+                    <div class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-3">
+                      <a href={`tel:${m.phone}`} class="font-semibold text-forest-800 hover:underline">📞 {m.phone}</a>
+                      {cleanPhone.length === 10 && (
+                        <a href={`https://wa.me/91${cleanPhone}`} target="_blank" rel="noopener noreferrer" class="font-semibold text-emerald-700 hover:underline">
+                          💬 WhatsApp
+                        </a>
+                      )}
+                      {m.email && <a href={`mailto:${m.email}`} class="underline">{m.email}</a>}
+                      <span>· {(m.created_at || '').slice(0, 16).replace('T', ' ')}</span>
+                    </div>
+                  </div>
+                  <span
+                    class={
+                      status === 'closed'
+                        ? 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-600'
+                        : status === 'in_progress'
+                          ? 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-50 text-amber-800 border border-amber-200'
+                          : 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    }
+                  >
+                    {status.replace('_', ' ')}
+                  </span>
+                </div>
+
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">
+                  {m.message || '(No message text)'}
+                </div>
+
+                <form method="post" action={`/admin/messages/${m.id}/update`} class="flex flex-wrap items-center gap-2 pt-1">
+                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                  <select name="stage" aria-label="Message status" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                    <option value="new" selected={status === 'new'}>New</option>
+                    <option value="in_progress" selected={status === 'in_progress'}>In Progress</option>
+                    <option value="closed" selected={status === 'closed'}>Closed / Resolved</option>
+                  </select>
+                  <input
+                    name="staff_notes"
+                    aria-label="Resolution notes"
+                    value={m.staff_notes || ''}
+                    placeholder="Add office response / resolution note..."
+                    class="flex-1 min-w-[200px] border border-slate-200 rounded-lg px-3 py-1.5 text-xs"
+                  />
+                  <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+                    Update
+                  </button>
+                </form>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </AdminLayout>,
+  );
+});
+
+adminCrmRoutes.post('/messages/:id/update', requirePermission('crm:write'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = c.req.param('id');
+  const stage = ['new', 'in_progress', 'closed'].includes(String(form.stage ?? '')) ? String(form.stage) : 'new';
+  const notes = String(form.staff_notes ?? '').trim().slice(0, 1000);
+
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE leads SET stage = ?, staff_notes = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND kind = 'contact'")
+      .bind(stage, notes || null, id),
+    c.env.DB.prepare('INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(`aud_${crypto.randomUUID().slice(0, 12)}`, session.userId, 'MESSAGE_UPDATED', 'lead', id, JSON.stringify({ stage })),
+  ]);
+  return c.redirect('/admin/messages?msg=Message+status+updated', 302);
 });

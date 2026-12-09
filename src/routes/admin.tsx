@@ -51,6 +51,32 @@ function formatIstTimestamp(iso: string | null | undefined): string {
   }
 }
 
+function formatConsentBadge(status: string): string {
+  if (status === 'obtained') return 'Guardian consent obtained ✓';
+  if (status === 'pending') return 'Pending — hidden';
+  if (status === 'withdrawn') return 'Withdrawn — hidden';
+  return 'Not required (crowd/official)';
+}
+
+function formatAuditAction(action: string): string {
+  const map: Record<string, string> = {
+    UPDATE_SETTINGS: 'Updated School Stats',
+    ADD_YOUTUBE_VIDEO: 'Added YouTube Video',
+    UPLOAD_MEDIA: 'Uploaded Campus Photo',
+    DELETE_MEDIA: 'Deleted Media',
+    UPDATE_MEDIA_CONSENT: 'Updated Photo Consent',
+    CREATE_NOTICE: 'Created Notice',
+    EDIT_NOTICE: 'Edited Notice',
+    DELETE_NOTICE: 'Deleted Notice',
+    contact_form_submitted: 'New Contact Message',
+    'privacy.data_exported': 'DPDP Data Exported',
+    'privacy.data_erased': 'DPDP Records Erased',
+    MESSAGE_UPDATED: 'Updated Contact Message',
+  };
+  if (map[action]) return map[action];
+  return action.replace(/[._]/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 adminRoutes.get('/login', (c) => {
   const session = c.get('session');
   if (session) return c.redirect('/admin', 302);
@@ -83,20 +109,30 @@ adminRoutes.get('/login', (c) => {
               type="email"
               required
               autocomplete="username"
-              placeholder="sevavahinitrust@gmail.com"
+              placeholder="staff@example.com"
               class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-forest-700"
             />
           </div>
           <div>
             <label for="password" class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              required
-              autocomplete="current-password"
-              class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-forest-700"
-            />
+            <div class="relative">
+              <input
+                id="password"
+                name="password"
+                type="password"
+                required
+                autocomplete="current-password"
+                class="w-full border border-slate-300 rounded-xl pl-3.5 pr-16 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-forest-700"
+              />
+              <button
+                type="button"
+                data-toggle-password="password"
+                aria-label="Show password"
+                class="absolute right-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Show
+              </button>
+            </div>
           </div>
           <button
             type="submit"
@@ -201,11 +237,15 @@ adminRoutes.get('/', async (c) => {
   if (!session) return c.redirect('/admin/login', 302);
 
   const db = c.env?.DB;
-  const [postsRow, eventsRow, leadsRow, alumniRow, mediaRow, settingsRows, auditRows] = db
+  const [postsRow, eventsRow, leadsRow, newLeadsRow, openMsgsRow, photoRemovalRow, pendingMediaRow, alumniRow, mediaRow, settingsRows, auditRows] = db
     ? await Promise.all([
         db.prepare("SELECT COUNT(*) as c FROM posts WHERE status = 'published'").first<{ c: number }>(),
         db.prepare("SELECT COUNT(*) as c FROM events WHERE status = 'published'").first<{ c: number }>(),
-        db.prepare('SELECT COUNT(*) as c FROM leads').first<{ c: number }>(),
+        db.prepare("SELECT COUNT(*) as c FROM leads WHERE kind IS NULL OR kind != 'contact'").first<{ c: number }>(),
+        db.prepare("SELECT COUNT(*) as c FROM leads WHERE (kind IS NULL OR kind != 'contact') AND stage = 'new'").first<{ c: number }>(),
+        db.prepare("SELECT COUNT(*) as c FROM leads WHERE kind = 'contact' AND stage != 'closed'").first<{ c: number }>(),
+        db.prepare("SELECT COUNT(*) as c FROM leads WHERE kind = 'contact' AND source = 'contact:photo-removal' AND stage != 'closed'").first<{ c: number }>(),
+        db.prepare("SELECT COUNT(*) as c FROM media WHERE consent_status = 'pending'").first<{ c: number }>(),
         db.prepare('SELECT COUNT(*) as c FROM alumni_records').first<{ c: number }>(),
         db.prepare('SELECT COUNT(*) as c FROM media').first<{ c: number }>(),
         db.prepare("SELECT key, value FROM settings WHERE key IN ('stat_students', 'stat_teaching_staff', 'stat_support_staff')").all<{ key: string; value: string }>(),
@@ -217,7 +257,7 @@ adminRoutes.get('/', async (c) => {
           )
           .all<Record<string, string>>(),
       ])
-    : [null, null, null, null, null, { results: [] }, { results: [] }];
+    : [null, null, null, null, null, null, null, null, null, { results: [] }, { results: [] }];
 
   const settingsMap = new Map((settingsRows?.results ?? []).map((r) => [r.key, r.value]));
   const studentCount = settingsMap.get('stat_students') ?? '742+';
@@ -237,6 +277,35 @@ adminRoutes.get('/', async (c) => {
           View Usage &amp; AI Analytics →
         </a>
       </div>
+
+      {/* Needs Attention Strip */}
+      {((openMsgsRow?.c ?? 0) > 0 || (photoRemovalRow?.c ?? 0) > 0 || (newLeadsRow?.c ?? 0) > 0 || (pendingMediaRow?.c ?? 0) > 0) && (
+        <div class="mb-5 p-4 rounded-2xl bg-amber-50/90 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
+          <div class="text-xs font-bold text-amber-950 uppercase tracking-wider">Needs Attention</div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            {(photoRemovalRow?.c ?? 0) > 0 && (
+              <a href="/admin/messages" class="px-3 py-1.5 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700">
+                ⚠ {photoRemovalRow?.c} Photo-Removal Request{(photoRemovalRow?.c ?? 0) === 1 ? '' : 's'}
+              </a>
+            )}
+            {(openMsgsRow?.c ?? 0) > 0 && (
+              <a href="/admin/messages" class="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
+                {openMsgsRow?.c} Open Contact Message{(openMsgsRow?.c ?? 0) === 1 ? '' : 's'}
+              </a>
+            )}
+            {(newLeadsRow?.c ?? 0) > 0 && (
+              <a href="/admin/leads?stage=new" class="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
+                {newLeadsRow?.c} New Admission Enquir{(newLeadsRow?.c ?? 0) === 1 ? 'y' : 'ies'}
+              </a>
+            )}
+            {(pendingMediaRow?.c ?? 0) > 0 && (
+              <a href="/admin/media" class="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
+                {pendingMediaRow?.c} Photo{(pendingMediaRow?.c ?? 0) === 1 ? '' : 's'} Pending Consent
+              </a>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 6-Card Color-Tinted KPI Strip (v1 Signature) */}
       <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
@@ -308,13 +377,13 @@ adminRoutes.get('/', async (c) => {
             (auditRows?.results ?? []).map((row) => (
               <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/70">
                 <div class="flex items-center gap-2.5 min-w-0">
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 uppercase shrink-0">
-                    {row.action}
+                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+                    {formatAuditAction(String(row.action || ''))}
                   </span>
-                  <span class="font-medium text-slate-800 truncate">{row.email || 'System'}</span>
+                  <span class="font-medium text-slate-800 truncate">{row.email || 'Public Visitor / System'}</span>
                   {row.target_type && (
                     <span class="text-slate-400 truncate">
-                      · {row.target_type} {row.target_id ? `(${row.target_id.slice(0, 14)})` : ''}
+                      · {row.target_type}
                     </span>
                   )}
                 </div>
@@ -408,64 +477,102 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <input
-            id="notice-en-title"
-            name="en_title"
-            required
-            placeholder="English Title (e.g., PUC Science Admissions Open)"
-            class="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
-          />
-          <input
-            id="notice-kn-title"
-            name="kn_title"
-            placeholder="Kannada Title (e.g., ಪಿಯುಸಿ ವಿಜ್ಞಾನ ಪ್ರವೇಶಾತಿ ಪ್ರಾರಂಭ)"
-            class="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
-          />
-          <textarea
-            id="notice-en-body"
-            name="en_body"
-            rows={2}
-            placeholder="Short English details"
-            class="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
-          />
-          <textarea
-            id="notice-kn-body"
-            name="kn_body"
-            rows={2}
-            placeholder="Short Kannada details"
-            class="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
-          />
+          <div>
+            <label for="notice-en-title" class="block text-xs font-semibold text-slate-700 mb-1">English Title *</label>
+            <input
+              id="notice-en-title"
+              name="en_title"
+              required
+              placeholder="e.g., PUC Science Admissions Open"
+              class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label for="notice-kn-title" class="block text-xs font-semibold text-slate-700 mb-1">Kannada Title (optional)</label>
+            <input
+              id="notice-kn-title"
+              name="kn_title"
+              placeholder="e.g., ಪಿಯುಸಿ ವಿಜ್ಞಾನ ಪ್ರವೇಶಾತಿ ಪ್ರಾರಂಭ"
+              class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label for="notice-en-body" class="block text-xs font-semibold text-slate-700 mb-1">English Details</label>
+            <textarea
+              id="notice-en-body"
+              name="en_body"
+              rows={3}
+              placeholder="Short English details"
+              class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label for="notice-kn-body" class="block text-xs font-semibold text-slate-700 mb-1">Kannada Details (optional)</label>
+            <textarea
+              id="notice-kn-body"
+              name="kn_body"
+              rows={3}
+              placeholder="Short Kannada details"
+              class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
+            />
+          </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
-          <select name="type" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
-            <option value="notice">Notice / Circular</option>
-            <option value="achievement">Achievement</option>
-            <option value="news">Campus News</option>
-          </select>
-          <select name="status" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
-            <option value="published">Publish Immediately</option>
-            <option value="draft">Save as Draft</option>
-          </select>
+        <div class="flex flex-wrap items-end gap-3">
+          <div>
+            <label for="notice-type" class="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+            <select id="notice-type" name="type" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+              <option value="notice">Notice / Circular</option>
+              <option value="achievement">Achievement</option>
+              <option value="news">Campus News</option>
+            </select>
+          </div>
+          <div>
+            <label for="notice-status" class="block text-xs font-semibold text-slate-700 mb-1">Publish Status</label>
+            <select id="notice-status" name="status" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+              <option value="draft" selected>Save as Draft (Recommended)</option>
+              <option value="published">Publish Immediately</option>
+            </select>
+          </div>
           <button
             type="submit"
             class="px-5 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
-            Add Live Notice
+            Save Notice
           </button>
         </div>
       </form>
 
-      {/* Current Active Notices */}
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="font-bold text-sm text-slate-800">Current Active Notices ({rows.length})</h2>
-        <a href="/admin/notices/export.json" class="text-xs font-semibold text-forest-800 hover:underline">
-          Download notices.json
-        </a>
+      {/* Current Active Notices + Search & Filter Toolbar */}
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <h2 class="font-bold text-sm text-slate-800">
+          Notices &amp; Circulars (<span data-list-count="notices">{rows.length}</span>)
+        </h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            data-list-search="notices"
+            placeholder="Search notices..."
+            class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white w-48"
+          />
+          <select data-list-filter="notices" data-filter-key="status" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+            <option value="all">All Statuses</option>
+            <option value="published">Published</option>
+            <option value="draft">Draft</option>
+          </select>
+          <a href="/admin/notices/export.json" class="text-xs font-semibold text-forest-800 hover:underline pl-1">
+            Download JSON
+          </a>
+        </div>
       </div>
-      <div class="space-y-2.5">
+      <div class="space-y-2.5" data-list-container="notices">
         {rows.map((n) => (
-          <div class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
+          <div
+            data-list-item="notices"
+            data-search-text={`${n.en_title || ''} ${n.kn_title || ''} ${n.en_body || ''} ${n.type || ''}`.toLowerCase()}
+            data-status={n.status || 'draft'}
+            class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3"
+          >
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="font-semibold text-sm text-slate-900">
@@ -478,32 +585,49 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
                     </span>
                   )}
                 </div>
-                <div class="text-xs text-slate-500 mt-0.5">
-                  <span class="uppercase font-semibold text-forest-800">{n.type}</span> · {n.status} · {(n.created_at || '').slice(0, 10)}
+                <div class="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                  <span class="uppercase font-semibold text-forest-800">{n.type}</span>
+                  <span>·</span>
+                  <span class={n.status === 'published' ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800' : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800'}>
+                    {n.status === 'published' ? 'Published' : 'Draft'}
+                  </span>
+                  <span>· {(n.created_at || '').slice(0, 10)}</span>
                 </div>
               </div>
               <form method="post" action={`/admin/notices/${n.id}/delete`} class="m-0">
                 <input type="hidden" name="csrf_token" value={session.csrfToken} />
                 <button
                   type="submit"
-                  data-confirm="Delete this notice?"
-                  class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors cursor-pointer"
+                  data-confirm={`Delete notice "${n.en_title || 'Untitled'}"?`}
+                  class="px-2.5 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-red-700 text-xs font-medium transition-colors cursor-pointer"
                 >
                   Delete
                 </button>
               </form>
             </div>
             <details class="text-xs">
-              <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">
+              <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">
                 ✎ Edit Notice
               </summary>
               <form method="post" action={`/admin/notices/${n.id}/edit`} class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
                 <input type="hidden" name="csrf_token" value={session.csrfToken} />
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  <input name="en_title" required value={n.en_title || ''} placeholder="English Title *" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
-                  <input name="kn_title" value={n.kn_title || ''} placeholder="Kannada Title" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
-                  <textarea name="en_body" rows={2} placeholder="English details" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.en_body || ''}</textarea>
-                  <textarea name="kn_body" rows={2} placeholder="Kannada details" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.kn_body || ''}</textarea>
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600 mb-1">English Title *</label>
+                    <input name="en_title" required value={n.en_title || ''} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kannada Title</label>
+                    <input name="kn_title" value={n.kn_title || ''} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600 mb-1">English Details</label>
+                    <textarea name="en_body" rows={3} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.en_body || ''}</textarea>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kannada Details</label>
+                    <textarea name="kn_body" rows={3} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.kn_body || ''}</textarea>
+                  </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                   <select name="type" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
@@ -512,11 +636,14 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
                     <option value="news" selected={n.type === 'news'}>Campus News</option>
                   </select>
                   <select name="status" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
-                    <option value="published" selected={n.status === 'published'}>Published</option>
                     <option value="draft" selected={n.status === 'draft'}>Draft</option>
+                    <option value="published" selected={n.status === 'published'}>Published</option>
                   </select>
                   <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
                     Save Changes
+                  </button>
+                  <button type="button" data-close-details="1" class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-semibold cursor-pointer">
+                    Cancel
                   </button>
                 </div>
               </form>
@@ -816,12 +943,14 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
           />
 
           <div>
-            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Student Minor Consent Status</label>
-            <select id="photo-consent" name="consent_status" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
-              <option value="not_required">Not Required (Campus / Crowd / Official Event)</option>
-              <option value="obtained">Guardian Consent Obtained (Safe to display publicly)</option>
-              <option value="pending">Pending Consent (Held from public gallery)</option>
+            <label for="photo-consent" class="block text-[11px] font-semibold text-slate-700 mb-1">Student Minor Consent Status *</label>
+            <select id="photo-consent" name="consent_status" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+              <option value="" selected disabled>— Select consent status (required) —</option>
+              <option value="not_required">Not required (campus / crowd / official event)</option>
+              <option value="obtained">Guardian consent obtained ✓ (signed form on file)</option>
+              <option value="pending">Pending consent (hidden from public gallery)</option>
             </select>
+            <p class="text-[10px] text-slate-500 mt-1">Choose "Guardian consent obtained" only when a signed consent form is on file.</p>
           </div>
 
           <button
@@ -903,12 +1032,34 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
         </form>
       </div>
 
-      {/* Published Gallery Items */}
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="font-bold text-sm text-slate-800">Published Gallery Items ({items.length})</h2>
-        <a href="/admin/media/export.json" class="text-xs font-semibold text-forest-800 hover:underline">
-          Download gallery.json
-        </a>
+      {/* Published Gallery Items + Search & Filter Toolbar */}
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <h2 class="font-bold text-sm text-slate-800">
+          Gallery Items (<span data-list-count="media">{items.length}</span>)
+        </h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            data-list-search="media"
+            placeholder="Search captions or albums..."
+            class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white w-48"
+          />
+          <select data-list-filter="media" data-filter-key="kind" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+            <option value="all">All Types</option>
+            <option value="photo">Photos</option>
+            <option value="video">Videos / YouTube</option>
+          </select>
+          <select data-list-filter="media" data-filter-key="consent" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+            <option value="all">All Consent</option>
+            <option value="not_required">Not required</option>
+            <option value="obtained">Consent obtained ✓</option>
+            <option value="pending">Pending (hidden)</option>
+            <option value="withdrawn">Withdrawn (hidden)</option>
+          </select>
+          <a href="/admin/media/export.json" class="text-xs font-semibold text-forest-800 hover:underline pl-1">
+            Download JSON
+          </a>
+        </div>
       </div>
 
       {items.length === 0 ? (
@@ -916,7 +1067,7 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
           No gallery items uploaded yet. Upload compressed photos or paste a YouTube event/livestream link above.
         </div>
       ) : (
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-list-container="media">
           {items.map((item) => {
             const id = String(item.id);
             const kind = String(item.kind ?? 'image');
@@ -926,7 +1077,13 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
             const consent = String(item.consent_status ?? 'not_required');
             const isVideo = kind === 'youtube' || mime.startsWith('video/');
             return (
-              <div class="rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col">
+              <div
+                data-list-item="media"
+                data-search-text={`${item.caption_en || ''} ${item.caption_kn || ''} ${item.album_title || ''} ${item.academic_year || ''}`.toLowerCase()}
+                data-kind={isVideo ? 'video' : 'photo'}
+                data-consent={consent}
+                class="rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col"
+              >
                 <div class="aspect-video bg-slate-100 relative overflow-hidden flex items-center justify-center">
                   {kind === 'youtube' && ytId ? (
                     <img
@@ -955,7 +1112,7 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
                         : 'absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-700 text-white'
                     }
                   >
-                    {consent}
+                    {formatConsentBadge(consent)}
                   </span>
                 </div>
                 <div class="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
@@ -977,11 +1134,11 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
                   <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                     <form method="post" action={`/admin/media/${id}/consent`} class="flex items-center gap-1.5 m-0">
                       <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                      <select name="consent_status" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] bg-white">
-                        <option value="not_required" selected={consent === 'not_required'}>not_required</option>
-                        <option value="obtained" selected={consent === 'obtained'}>obtained</option>
-                        <option value="pending" selected={consent === 'pending'}>pending</option>
-                        <option value="withdrawn" selected={consent === 'withdrawn'}>withdrawn</option>
+                      <select name="consent_status" aria-label="Consent status" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] bg-white">
+                        <option value="not_required" selected={consent === 'not_required'}>Not required</option>
+                        <option value="obtained" selected={consent === 'obtained'}>Consent obtained ✓</option>
+                        <option value="pending" selected={consent === 'pending'}>Pending (hidden)</option>
+                        <option value="withdrawn" selected={consent === 'withdrawn'}>Withdrawn (hidden)</option>
                       </select>
                       <button type="submit" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer">
                         Save
@@ -999,16 +1156,21 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
                     </form>
                   </div>
                   <details class="text-[11px] pt-1">
-                    <summary class="cursor-pointer font-semibold text-forest-800 hover:text-saffron-700 select-none">
+                    <summary class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">
                       ✎ Edit Captions
                     </summary>
                     <form method="post" action={`/admin/media/${id}/edit`} class="mt-2 space-y-1.5">
                       <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                      <input name="caption_en" value={String(item.caption_en || '')} placeholder="English caption" class="w-full border border-slate-200 rounded-lg px-2.5 py-1 text-[11px]" />
-                      <input name="caption_kn" value={String(item.caption_kn || '')} placeholder="Kannada caption" class="w-full border border-slate-200 rounded-lg px-2.5 py-1 text-[11px]" />
-                      <button type="submit" class="px-2.5 py-1 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-[11px] font-semibold cursor-pointer">
-                        Save Captions
-                      </button>
+                      <input name="caption_en" aria-label="English caption" value={String(item.caption_en || '')} placeholder="English caption" class="w-full border border-slate-200 rounded-lg px-2.5 py-1 text-[11px]" />
+                      <input name="caption_kn" aria-label="Kannada caption" value={String(item.caption_kn || '')} placeholder="Kannada caption" class="w-full border border-slate-200 rounded-lg px-2.5 py-1 text-[11px]" />
+                      <div class="flex items-center gap-1.5">
+                        <button type="submit" class="px-2.5 py-1 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-[11px] font-semibold cursor-pointer">
+                          Save Captions
+                        </button>
+                        <button type="button" data-close-details="1" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer">
+                          Cancel
+                        </button>
+                      </div>
                     </form>
                   </details>
                 </div>
