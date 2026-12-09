@@ -118,56 +118,120 @@ function formatEventDate(iso: string | undefined, lang: Lang): string {
   return `${day} ${monthName} ${year}`;
 }
 
-const LEADERSHIP_ROSTER = [
+const LEADERSHIP_ROSTER: Array<{
+  category: 'trust' | 'leadership';
+  nameEn: string;
+  nameKn: string;
+  roleEn: string;
+  roleKn: string;
+}> = [
   {
+    category: 'trust',
     nameEn: 'Sri B.K. Ganesh Rao',
     nameKn: 'ಶ್ರೀ ಬಿ.ಕೆ. ಗಣೇಶ್ ರಾವ್',
     roleEn: 'President, Seva Vahini Trust (R.)',
     roleKn: 'ಅಧ್ಯಕ್ಷರು, ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.)',
   },
   {
+    category: 'trust',
     nameEn: 'Sri S.V. Venkateshmurthy',
     nameKn: 'ಶ್ರೀ ಎಸ್.ವಿ. ವೆಂಕಟೇಶಮೂರ್ತಿ',
     roleEn: 'Honorary President (Retd. Teacher & Founding Secretary)',
     roleKn: 'ಗೌರವಾಧ್ಯಕ್ಷರು (ನಿವೃತ್ತ ಶಿಕ್ಷಕರು ಮತ್ತು ಸ್ಥಾಪಕ ಕಾರ್ಯದರ್ಶಿಗಳು)',
   },
   {
+    category: 'trust',
+    nameEn: 'Sri T.K. Narayan',
+    nameKn: 'ಶ್ರೀ ಟಿ.ಕೆ. ನಾರಾಯಣ್',
+    roleEn: 'Convener, Rajatha Jnana Sambhrama (Silver Jubilee)',
+    roleKn: 'ಸಂಚಾಲಕರು, ರಜತ ಜ್ಞಾನ ಸಂಭ್ರಮ (ರಜತ ಮಹೋತ್ಸವ)',
+  },
+  {
+    category: 'leadership',
     nameEn: 'Dr. G.S. Mahabala',
     nameKn: 'ಡಾ. ಜಿ.ಎಸ್. ಮಹಾಬಲ',
     roleEn: 'President, Jnanavahini Education Society (R.)',
     roleKn: 'ಅಧ್ಯಕ್ಷರು, ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ (ರಿ.)',
   },
   {
+    category: 'leadership',
     nameEn: 'Sri K.R. Gopala Gowda',
     nameKn: 'ಶ್ರೀ ಕೆ.ಆರ್. ಗೋಪಾಲ ಗೌಡ',
     roleEn: 'Vice President, Jnanavahini Education Society (R.)',
     roleKn: 'ಉಪಾಧ್ಯಕ್ಷರು, ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ (ರಿ.)',
   },
   {
+    category: 'leadership',
     nameEn: 'Sri K.C. Asthik Hebbar',
     nameKn: 'ಶ್ರೀ ಕೆ.ಸಿ. ಆಸ್ತಿಕ ಹೆಬ್ಬಾರ್',
     roleEn: 'Secretary, Jnanavahini Education Society (R.)',
     roleKn: 'ಕಾರ್ಯದರ್ಶಿಗಳು, ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ (ರಿ.)',
   },
   {
+    category: 'leadership',
     nameEn: 'Sri Pradeep K.R.',
     nameKn: 'ಶ್ರೀ ಪ್ರದೀಪ್ ಕೆ.ಆರ್.',
     roleEn: 'Principal, Jnanavahini PU College & High School',
     roleKn: 'ಪ್ರಾಂಶುಪಾಲರು, ಜ್ಞಾನವಾಹಿನೀ ಪಿಯು ಕಾಲೇಜು ಮತ್ತು ಪ್ರೌಢಶಾಲೆ',
   },
   {
+    category: 'leadership',
     nameEn: 'Smt. Asha T.V.',
     nameKn: 'ಶ್ರೀಮತಿ ಆಶಾ ಟಿ.ವಿ.',
     roleEn: 'Headmistress, Nachiketha Higher Primary School',
     roleKn: 'ಮುಖ್ಯೋಪಾಧ್ಯಾಯಿನಿ, ನಚಿಕೇತ ಹಿರಿಯ ಪ್ರಾಥಮಿಕ ಶಾಲೆ',
   },
-  {
-    nameEn: 'Sri T.K. Narayan',
-    nameKn: 'ಶ್ರೀ ಟಿ.ಕೆ. ನಾರಾಯಣ್',
-    roleEn: 'Convener, Rajatha Jnana Sambhrama (Silver Jubilee)',
-    roleKn: 'ಸಂಚಾಲಕರು, ರಜತ ಜ್ಞಾನ ಸಂಭ್ರಮ (ರಜತ ಮಹೋತ್ಸವ)',
-  },
 ];
+
+const PU_INSTAGRAM_URL = 'https://www.instagram.com/jnanavahini_pu_college_koppa/';
+const PU_INSTAGRAM_HANDLE = '@jnanavahini_pu_college_koppa';
+
+async function fetchInstagramUrl(db: D1Database | undefined): Promise<string> {
+  if (!db) return PU_INSTAGRAM_URL;
+  try {
+    const row = await db
+      .prepare("SELECT value FROM settings WHERE key = 'instagram_url'")
+      .first<{ value: string }>();
+    const val = row?.value?.trim();
+    return val && /^https?:\/\//i.test(val) ? val : PU_INSTAGRAM_URL;
+  } catch {
+    return PU_INSTAGRAM_URL;
+  }
+}
+
+async function fetchActivePeople(
+  db: D1Database | undefined,
+  lang: 'en' | 'kn',
+): Promise<Array<{ name: string; role: string; qual: string; category: string }>> {
+  if (!db) return [];
+  try {
+    const rows =
+      (
+        await db
+          .prepare(
+            `SELECT p.category,
+                    COALESCE(NULLIF(pi.full_name, ''), en.full_name) AS full_name,
+                    COALESCE(NULLIF(pi.designation, ''), en.designation) AS designation,
+                    COALESCE(NULLIF(pi.qualification, ''), en.qualification, '') AS qualification
+             FROM people p
+             LEFT JOIN people_i18n pi ON pi.person_id = p.id AND pi.lang = ?
+             LEFT JOIN people_i18n en ON en.person_id = p.id AND en.lang = 'en'
+             WHERE p.is_active = 1
+             ORDER BY p.sort_order ASC, full_name ASC`,
+          )
+          .bind(lang)
+          .all<Record<string, string>>()
+      ).results ?? [];
+    return rows.map((r) => ({
+      name: r.full_name ?? '',
+      role: r.designation ?? '',
+      qual: r.qualification ?? '',
+      category: r.category ?? 'teaching',
+    }));
+  } catch {
+    return [];
+  }
+}
 
 const NAVACHETANA_GALLERY = [
   { img: 'navachetana_group.jpg', en: 'Navachetana Students, Special Educators & Trustees — Koppa', kn: 'ನವಚೇತನ ವಿಶೇಷ ಮಕ್ಕಳು, ಶಿಕ್ಷಕರು ಮತ್ತು ಟ್ರಸ್ಟಿಗಳು — ಕೊಪ್ಪ' },
@@ -838,6 +902,27 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
       // fallback
     }
   }
+  const dbPeople = await fetchActivePeople(c.env?.DB, lang);
+  const trustMembers = dbPeople.filter((p) => p.category === 'trust');
+  const societyMembers = dbPeople.filter((p) => p.category === 'leadership');
+  const displayTrust =
+    trustMembers.length > 0
+      ? trustMembers
+      : LEADERSHIP_ROSTER.filter((p) => p.category === 'trust').map((p) => ({
+          name: lang === 'kn' ? p.nameKn : p.nameEn,
+          role: lang === 'kn' ? p.roleKn : p.roleEn,
+          qual: '',
+          category: 'trust',
+        }));
+  const displaySociety =
+    societyMembers.length > 0
+      ? societyMembers
+      : LEADERSHIP_ROSTER.filter((p) => p.category === 'leadership').map((p) => ({
+          name: lang === 'kn' ? p.nameKn : p.nameEn,
+          role: lang === 'kn' ? p.roleKn : p.roleEn,
+          qual: '',
+          category: 'leadership',
+        }));
   const pillars = [
     {
       titleEn: 'Physically Vibrant',
@@ -1210,13 +1295,36 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
               {lang === 'kn' ? 'ನಮ್ಮ ಶಿಕ್ಷಕರು ಮತ್ತು ಸಿಬ್ಬಂದಿಯನ್ನು ಭೇಟಿ ಮಾಡಿ →' : 'Meet Our Faculty & Staff →'}
             </a>
           </div>
-          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {LEADERSHIP_ROSTER.map((p) => (
-              <div class="bg-cream rounded-xl p-4 border border-slate-200/80">
-                <div class="font-bold text-forest-900 text-sm">{lang === 'kn' ? p.nameKn : p.nameEn}</div>
-                <div class="text-xs text-slate-600 mt-1">{lang === 'kn' ? p.roleKn : p.roleEn}</div>
+          <div class="space-y-7">
+            <div>
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-forest-800 mb-3 flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-saffron-500" />
+                {lang === 'kn' ? 'ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.)' : 'Seva Vahini Trust (R.)'}
+              </h3>
+              <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {displayTrust.map((p) => (
+                  <div class="bg-cream rounded-xl p-4 border border-saffron-400/35">
+                    <div class="font-bold text-forest-900 text-sm">{p.name}</div>
+                    <div class="text-xs text-slate-600 mt-1">{p.role}</div>
+                  </div>
+                ))}
               </div>
-            ))}
+            </div>
+
+            <div>
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-forest-800 mb-3 flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-forest-700" />
+                {lang === 'kn' ? 'ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ (ರಿ.)' : 'Jnanavahini Education Society (R.)'}
+              </h3>
+              <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {displaySociety.map((p) => (
+                  <div class="bg-cream rounded-xl p-4 border border-slate-200/80">
+                    <div class="font-bold text-forest-900 text-sm">{p.name}</div>
+                    <div class="text-xs text-slate-600 mt-1">{p.role}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
       </div>
@@ -1227,6 +1335,7 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
 publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
   const lang = parseLang(c.req.param('lang'));
   const db = c.env?.DB;
+  const instagramUrl = await fetchInstagramUrl(db);
   const wings = db
     ? (
         await db
@@ -1277,7 +1386,7 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
       name: lang === 'kn' ? l.nameKn : l.nameEn,
       role: lang === 'kn' ? l.roleKn : l.roleEn,
       qual: '',
-      category: 'leadership',
+      category: l.category,
     }));
   }
 
@@ -1344,6 +1453,17 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
                     >
                       {lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ ಅರ್ಜಿ' : 'Apply for Admission'}
                     </a>
+                    {w.slug === 'puc' && (
+                      <a
+                        href={instagramUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-saffron-400 border border-saffron-400/40 font-semibold text-xs sm:text-sm px-4 py-2.5 rounded-xl transition-colors"
+                      >
+                        <span>📸</span>
+                        <span>{lang === 'kn' ? 'ಇನ್‌ಸ್ಟಾಗ್ರಾಮ್' : 'Instagram'} · {PU_INSTAGRAM_HANDLE}</span>
+                      </a>
+                    )}
                     <button
                       type="button"
                       data-ask-jnanamitra={`Tell me about ${w.name} at Jnanavahini Koppa, including syllabus, facilities, and admissions.`}
@@ -1432,8 +1552,9 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
             <div class="flex flex-wrap gap-2">
               {[
                 { key: 'all', en: 'All Staff', kn: 'ಎಲ್ಲರೂ' },
+                { key: 'trust', en: 'Seva Vahini Trust', kn: 'ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್' },
+                { key: 'leadership', en: 'Jnanavahini Education Society', kn: 'ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ' },
                 { key: 'teaching', en: 'Teaching', kn: 'ಶಿಕ್ಷಕರು' },
-                { key: 'leadership', en: 'Leadership', kn: 'ಆಡಳಿತ' },
                 { key: 'support', en: 'Support', kn: 'ಸಿಬ್ಬಂದಿ' },
               ].map((f, idx) => (
                 <button
@@ -1546,6 +1667,7 @@ publicRoutes.get('/:lang{(en|kn)}/wings/:slug', async (c) => {
 
   const title = wing?.name ?? slug.toUpperCase();
   const siteUrl = getSiteUrl(c.env);
+  const instagramUrl = slug === 'puc' ? await fetchInstagramUrl(db) : PU_INSTAGRAM_URL;
 
   return c.html(
     <PublicLayout
@@ -1611,6 +1733,16 @@ publicRoutes.get('/:lang{(en|kn)}/wings/:slug', async (c) => {
             >
               💬 WhatsApp
             </a>
+            {slug === 'puc' && (
+              <a
+                href={instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center justify-center gap-1.5 min-h-[42px] bg-cream hover:bg-saffron-50 text-forest-900 border border-saffron-400/50 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl"
+              >
+                📸 {PU_INSTAGRAM_HANDLE}
+              </a>
+            )}
             <a
               href={`/${lang}/admissions`}
               class="inline-flex items-center justify-center gap-1.5 min-h-[42px] bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs sm:text-sm px-4 py-2 rounded-xl shadow-xs"
@@ -2863,23 +2995,137 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
   );
 });
 
-publicRoutes.get('/:lang{(en|kn)}/faculty', (c) => {
+publicRoutes.get('/:lang{(en|kn)}/faculty', async (c) => {
   const lang = parseLang(c.req.param('lang'));
+  const dbPeople = await fetchActivePeople(c.env?.DB, lang);
+  const dbTrust = dbPeople.filter((p) => p.category === 'trust');
+  const dbSociety = dbPeople.filter((p) => p.category === 'leadership');
+  const teaching = dbPeople.filter((p) => p.category === 'teaching');
+  const support = dbPeople.filter((p) => p.category === 'support');
+
+  const trustList =
+    dbTrust.length > 0
+      ? dbTrust
+      : LEADERSHIP_ROSTER.filter((p) => p.category === 'trust').map((p) => ({
+          name: lang === 'kn' ? p.nameKn : p.nameEn,
+          role: lang === 'kn' ? p.roleKn : p.roleEn,
+          qual: '',
+          category: 'trust',
+        }));
+
+  const societyList =
+    dbSociety.length > 0
+      ? dbSociety
+      : LEADERSHIP_ROSTER.filter((p) => p.category === 'leadership').map((p) => ({
+          name: lang === 'kn' ? p.nameKn : p.nameEn,
+          role: lang === 'kn' ? p.roleKn : p.roleEn,
+          qual: '',
+          category: 'leadership',
+        }));
+
   return c.html(
     <PublicLayout nonce={c.get('cspNonce') ?? ''} meta={{ lang, title: t(lang, 'nav.faculty'), description: t(lang, 'nav.faculty'), pathWithoutLang: '/faculty', siteUrl: getSiteUrl(c.env) }}>
       <h1 class="font-heading text-3xl font-bold text-forest-900 mb-2">{t(lang, 'nav.faculty')}</h1>
-      <p class="text-slate-700 mb-6">
+      <p class="text-slate-700 mb-8">
         {lang === 'kn'
-          ? 'ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ (ರಿ.), ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.) ನಾಯಕತ್ವ ಹಾಗೂ 50 ಮಂದಿ ಸಮರ್ಪಿತ ಬೋಧಕ ಮತ್ತು ಬೋಧಕೇತರ ಸಿಬ್ಬಂದಿ (12 ಪಿಯು ಉಪನ್ಯಾಸಕರು ಸೇರಿದಂತೆ).'
-          : 'Leadership of Jnanavahini Education Society (R.) & Seva Vahini Trust (R.), supported by 50 dedicated teaching and non-teaching staff (including 12 PU College lecturers).'}
+          ? 'ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.) ಮತ್ತು ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ (ರಿ.) ಆಡಳಿತ ಮಂಡಳಿ ಹಾಗೂ ಸಮರ್ಪಿತ ಬೋಧಕ ಮತ್ತು ಬೋಧಕೇತರ ಸಿಬ್ಬಂದಿ.'
+          : 'Governance leadership of Seva Vahini Trust (R.) and Jnanavahini Education Society (R.), supported by our dedicated teaching and support staff.'}
       </p>
-      <div class="grid md:grid-cols-2 gap-4">
-        {LEADERSHIP_ROSTER.map((p) => (
-          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <h2 class="font-heading font-bold text-forest-900 text-lg">{lang === 'kn' ? p.nameKn : p.nameEn}</h2>
-            <p class="text-sm text-slate-700 mt-1">{lang === 'kn' ? p.roleKn : p.roleEn}</p>
+
+      <div class="space-y-10">
+        {/* Leadership 1: Seva Vahini Trust (R.) */}
+        <section>
+          <p class="text-[11px] font-bold uppercase tracking-widest text-saffron-700 mb-1">
+            {lang === 'kn' ? 'ನಾಯಕತ್ವ · ಟ್ರಸ್ಟ್ ಮಂಡಳಿ' : 'LEADERSHIP · TRUST'}
+          </p>
+          <h2 class="font-heading text-2xl font-bold text-forest-900 mb-4">
+            {lang === 'kn' ? 'ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ರಿ.)' : 'Seva Vahini Trust (R.)'}
+          </h2>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {trustList.map((p) => (
+              <div class="bg-white p-5 rounded-2xl border border-saffron-400/40 shadow-sm flex items-start gap-3.5">
+                <div class="w-11 h-11 rounded-full bg-forest-900 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">
+                  {getTwoLetterInitials(p.name)}
+                </div>
+                <div class="min-w-0">
+                  <h3 class="font-heading font-bold text-forest-900 text-base">{p.name}</h3>
+                  <p class="text-xs sm:text-sm text-slate-600 mt-0.5">{p.role}</p>
+                  {p.qual && <span class="inline-block mt-1.5 text-[11px] font-semibold bg-saffron-50 text-saffron-700 px-2 py-0.5 rounded-md">{p.qual}</span>}
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
+        </section>
+
+        {/* Leadership 2: Jnanavahini Education Society (R.) */}
+        <section>
+          <p class="text-[11px] font-bold uppercase tracking-widest text-saffron-700 mb-1">
+            {lang === 'kn' ? 'ನಾಯಕತ್ವ · ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ' : 'LEADERSHIP · EDUCATION SOCIETY'}
+          </p>
+          <h2 class="font-heading text-2xl font-bold text-forest-900 mb-4">
+            {lang === 'kn' ? 'ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ (ರಿ.)' : 'Jnanavahini Education Society (R.)'}
+          </h2>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {societyList.map((p) => (
+              <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5">
+                <div class="w-11 h-11 rounded-full bg-forest-800 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">
+                  {getTwoLetterInitials(p.name)}
+                </div>
+                <div class="min-w-0">
+                  <h3 class="font-heading font-bold text-forest-900 text-base">{p.name}</h3>
+                  <p class="text-xs sm:text-sm text-slate-600 mt-0.5">{p.role}</p>
+                  {p.qual && <span class="inline-block mt-1.5 text-[11px] font-semibold bg-emerald-50 text-forest-800 px-2 py-0.5 rounded-md">{p.qual}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Teaching Faculty */}
+        {teaching.length > 0 && (
+          <section>
+            <h2 class="font-heading text-2xl font-bold text-forest-900 mb-4">
+              {lang === 'kn' ? 'ಬೋಧಕ ವೃಂದ (Teaching Faculty)' : 'Teaching Faculty'}
+            </h2>
+            <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {teaching.map((p) => (
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5">
+                  <div class="w-11 h-11 rounded-full bg-emerald-50 text-forest-900 border border-emerald-200 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">
+                    {getTwoLetterInitials(p.name)}
+                  </div>
+                  <div class="min-w-0">
+                    <h3 class="font-bold text-forest-900 text-sm">{p.name}</h3>
+                    <p class="text-xs text-slate-600 mt-0.5">{p.role}</p>
+                    {p.qual && <span class="inline-block mt-1.5 text-[11px] font-semibold bg-emerald-50 text-forest-800 px-2 py-0.5 rounded-md">{p.qual}</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Support Staff */}
+        {support.length > 0 && (
+          <section>
+            <h2 class="font-heading text-2xl font-bold text-forest-900 mb-4">
+              {lang === 'kn' ? 'ಬೋಧಕೇತರ ಸಿಬ್ಬಂದಿ (Support Staff)' : 'Support Staff'}
+            </h2>
+            <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {support.map((p) => (
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5">
+                  <div class="w-11 h-11 rounded-full bg-slate-100 text-forest-900 border border-slate-200 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">
+                    {getTwoLetterInitials(p.name)}
+                  </div>
+                  <div class="min-w-0">
+                    <h3 class="font-bold text-forest-900 text-sm">{p.name}</h3>
+                    <p class="text-xs text-slate-600 mt-0.5">{p.role}</p>
+                    {p.qual && <span class="inline-block mt-1.5 text-[11px] font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">{p.qual}</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </PublicLayout>,
   );
@@ -2909,9 +3155,10 @@ publicRoutes.get('/:lang{(en|kn)}/downloads', (c) => {
   );
 });
 
-publicRoutes.get('/:lang{(en|kn)}/contact', (c) => {
+publicRoutes.get('/:lang{(en|kn)}/contact', async (c) => {
   const lang = parseLang(c.req.param('lang'));
   const topic = (c.req.query('topic') ?? 'general').trim();
+  const instagramUrl = await fetchInstagramUrl(c.env?.DB);
   return c.html(
     <PublicLayout
       nonce={c.get('cspNonce') ?? ''}
@@ -2980,6 +3227,20 @@ publicRoutes.get('/:lang{(en|kn)}/contact', (c) => {
                   <li>School Office: <a class="underline text-forest-800" href={`mailto:${SITE_CONFIG.contacts.school.email}`}>{SITE_CONFIG.contacts.school.email}</a></li>
                   <li>PU College: <a class="underline text-forest-800" href={`mailto:${SITE_CONFIG.contacts.puc.email}`}>{SITE_CONFIG.contacts.puc.email}</a></li>
                 </ul>
+              </div>
+              <div class="pt-1 border-t border-slate-100">
+                <div class="font-bold text-forest-900">{lang === 'kn' ? 'ಅಧಿಕೃತ ಸಾಮಾಜಿಕ ಜಾಲತಾಣ' : 'Official Social Media'}</div>
+                <p class="mt-1 text-slate-700">
+                  {lang === 'kn' ? 'ಪಿಯು ಕಾಲೇಜು ಇನ್‌ಸ್ಟಾಗ್ರಾಮ್' : 'PU College Instagram'}:{' '}
+                  <a
+                    class="underline font-semibold text-forest-800 hover:text-saffron-700"
+                    href={instagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {PU_INSTAGRAM_HANDLE}
+                  </a>
+                </p>
               </div>
             </div>
 

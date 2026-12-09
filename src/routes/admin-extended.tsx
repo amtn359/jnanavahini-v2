@@ -953,6 +953,13 @@ adminExtendedRoutes.post('/knowledge/sync', requirePermission('ai_kb:manage'), a
 // ---------------------------------------------------------------------------
 // 5. Faculty & Staff CRUD
 // ---------------------------------------------------------------------------
+function formatStaffCategory(cat: string): string {
+  if (cat === 'trust') return 'Leadership · Seva Vahini Trust (R.)';
+  if (cat === 'leadership') return 'Leadership · Jnanavahini Education Society (R.)';
+  if (cat === 'support') return 'Support Staff';
+  return 'Teaching Faculty';
+}
+
 adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (c) => {
   const session = c.get('session')!;
   const msg = c.req.query('msg');
@@ -985,10 +992,14 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
           <div>
             <label for="fac-category" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Staff Category *</label>
             <select id="fac-category" name="category" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
-              <option value="teaching">Teaching Faculty</option>
-              <option value="leadership">Leadership / Principal</option>
-              <option value="support">Support Staff</option>
-              <option value="trust">Seva Vahini Trust</option>
+              <optgroup label="Leadership / Governance">
+                <option value="trust">Seva Vahini Trust (R.)</option>
+                <option value="leadership">Jnanavahini Education Society (R.)</option>
+              </optgroup>
+              <optgroup label="Campus Staff">
+                <option value="teaching" selected>Teaching Faculty</option>
+                <option value="support">Support Staff</option>
+              </optgroup>
             </select>
           </div>
           <div>
@@ -1050,10 +1061,10 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
           />
           <select data-list-filter="faculty" data-filter-key="category" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
             <option value="all">All Categories</option>
-            <option value="leadership">Leadership</option>
-            <option value="teaching">Teaching</option>
-            <option value="support">Support</option>
-            <option value="trust">Trust</option>
+            <option value="trust">Leadership — Seva Vahini Trust (R.)</option>
+            <option value="leadership">Leadership — Jnanavahini Education Society (R.)</option>
+            <option value="teaching">Teaching Faculty</option>
+            <option value="support">Support Staff</option>
           </select>
         </div>
       </div>
@@ -1087,7 +1098,7 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
                       ) : null}
                     </div>
                     <div class="text-xs text-slate-500">
-                      <span class="capitalize font-medium text-forest-800">{p.category}</span> · {p.en_desig}
+                      <span class="font-semibold text-forest-800">{formatStaffCategory(p.category || 'teaching')}</span> · {p.en_desig}
                       {p.qual ? ` · ${p.qual}` : ''}
                     </div>
                   </div>
@@ -1105,10 +1116,14 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
                   <input type="hidden" name="csrf_token" value={session.csrfToken} />
                   <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
                     <select name="category" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
-                      <option value="teaching" selected={p.category === 'teaching'}>Teaching Faculty</option>
-                      <option value="leadership" selected={p.category === 'leadership'}>Leadership / Principal</option>
-                      <option value="support" selected={p.category === 'support'}>Support Staff</option>
-                      <option value="trust" selected={p.category === 'trust'}>Seva Vahini Trust</option>
+                      <optgroup label="Leadership / Governance">
+                        <option value="trust" selected={p.category === 'trust'}>Seva Vahini Trust (R.)</option>
+                        <option value="leadership" selected={p.category === 'leadership'}>Jnanavahini Education Society (R.)</option>
+                      </optgroup>
+                      <optgroup label="Campus Staff">
+                        <option value="teaching" selected={p.category === 'teaching'}>Teaching Faculty</option>
+                        <option value="support" selected={p.category === 'support'}>Support Staff</option>
+                      </optgroup>
                     </select>
                     <select name="department_id" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
                       <option value="">All / General Campus</option>

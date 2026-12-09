@@ -381,6 +381,17 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
                 <li>PU College (+2): <a class="underline hover:text-saffron-400" href={`mailto:${SITE_CONFIG.contacts.puc.email}`}>{SITE_CONFIG.contacts.puc.email}</a></li>
                 <li>Seva Vahini Trust (80G/CSR): <a class="underline hover:text-saffron-400" href={`mailto:${SITE_CONFIG.contacts.trust.email}`}>{SITE_CONFIG.contacts.trust.email}</a></li>
                 <li class="pt-1 text-saffron-400 font-semibold">PU Helpline: 8762564754 · 9481425791 · 9611045212</li>
+                <li class="pt-1">
+                  PU College Instagram: 
+                  <a
+                    class="underline text-saffron-400 hover:text-white font-semibold"
+                    href="https://www.instagram.com/jnanavahini_pu_college_koppa/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    @jnanavahini_pu_college_koppa
+                  </a>
+                </li>
               </ul>
             </div>
             <div>
