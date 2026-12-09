@@ -482,37 +482,61 @@
     }
   });
 
-  // 13. Auto-Compress Faculty/Leadership Profile Photos (400x400 @ 0.80 -> ~15-30 KB)
+  // 13. Auto-Compress Faculty/Leadership Profile Photos (400x400 @ 0.80 -> ~15-30 KB) & guard submit
   document.addEventListener('change', async function (e) {
     var input = e.target;
     if (!input || input.tagName !== 'INPUT' || input.type !== 'file' || input.name !== 'photo_file') return;
     var file = input.files && input.files[0];
-    if (!file || !file.type || file.type.indexOf('image/') !== 0) return;
-    if (input.dataset.compressed === '1') {
-      input.dataset.compressed = '';
-      return;
+    if (!file) return;
+    if (input.dataset.compressing === '1') return;
+    input.dataset.compressing = '1';
+    var form = input.closest ? input.closest('form') : null;
+    var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+    var origBtnText = submitBtn ? submitBtn.textContent : '';
+    var hint = input.parentElement && input.parentElement.querySelector('[data-photo-compress-hint]');
+    if (!hint && input.parentElement) {
+      hint = document.createElement('span');
+      hint.setAttribute('data-photo-compress-hint', '1');
+      hint.className = 'block text-[10px] font-semibold text-slate-500 mt-0.5';
+      input.parentElement.appendChild(hint);
+    }
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Compressing photo...';
+    }
+    if (hint) {
+      hint.className = 'block text-[10px] font-semibold text-slate-500 mt-0.5';
+      hint.textContent = 'Compressing...';
     }
     try {
       var origKb = Math.max(1, Math.round(file.size / 1024));
       var blob = await compressImageToBlob(file, 400, 0.8);
       if (blob && blob.size < file.size && typeof DataTransfer !== 'undefined') {
         var dt = new DataTransfer();
-        var baseName = file.name.replace(/\.[^.]+$/, '') || 'portrait';
+        var baseName = (file.name || 'portrait').replace(/\.[^.]+$/, '') || 'portrait';
         dt.items.add(new File([blob], baseName + '.jpg', { type: 'image/jpeg' }));
-        input.dataset.compressed = '1';
+        
         input.files = dt.files;
         var newKb = Math.max(1, Math.round(blob.size / 1024));
-        var hint = input.parentElement && input.parentElement.querySelector('[data-photo-compress-hint]');
-        if (!hint && input.parentElement) {
-          hint = document.createElement('span');
-          hint.setAttribute('data-photo-compress-hint', '1');
+        if (hint) {
           hint.className = 'block text-[10px] font-semibold text-emerald-700 mt-0.5';
-          input.parentElement.appendChild(hint);
+          hint.textContent = 'Compressed: ' + origKb + ' KB → ' + newKb + ' KB';
         }
-        if (hint) hint.textContent = 'Compressed: ' + origKb + ' KB → ' + newKb + ' KB';
+      } else if (hint) {
+        hint.className = 'block text-[10px] font-semibold text-emerald-700 mt-0.5';
+        hint.textContent = 'Ready: ' + origKb + ' KB';
       }
-    } catch {
-      // Fall back to original file if browser cannot decode
+    } catch (err) {
+      if (hint) {
+        hint.className = 'block text-[10px] font-semibold text-amber-700 mt-0.5';
+        hint.textContent = 'Could not compress in browser — please use JPG, PNG, or WebP.';
+      }
+    } finally {
+      input.dataset.compressing = '';
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = origBtnText;
+      }
     }
   });
 

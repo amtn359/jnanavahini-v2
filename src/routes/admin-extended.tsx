@@ -958,12 +958,29 @@ async function saveStaffProfilePhoto(
   personId: string,
   displayName: string,
   rawFile: unknown,
-): Promise<string | null> {
-  if (!(rawFile instanceof File) || rawFile.size === 0) return null;
-  if (rawFile.size > 5 * 1024 * 1024) return null;
-  const mime = (rawFile.type || 'image/jpeg').toLowerCase();
-  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime)) return null;
-  if (!env.MEDIA_BUCKET) return null;
+): Promise<{ mediaId: string | null; warning?: string }> {
+  if (!(rawFile instanceof File) || rawFile.size === 0) return { mediaId: null };
+  if (rawFile.size > 10 * 1024 * 1024) {
+    return { mediaId: null, warning: 'Photo skipped (file exceeds 10 MB limit).' };
+  }
+  const rawMime = (rawFile.type || '').toLowerCase();
+  const nameLower = (rawFile.name || '').toLowerCase();
+  const mime =
+    rawMime === 'image/jpg'
+      ? 'image/jpeg'
+      : rawMime && rawMime !== 'application/octet-stream'
+        ? rawMime
+        : nameLower.endsWith('.png')
+          ? 'image/png'
+          : nameLower.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/jpeg';
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime)) {
+    return { mediaId: null, warning: `Photo skipped (unsupported format: ${rawMime || 'unknown'}; please use JPG, PNG, or WebP).` };
+  }
+  if (!env.MEDIA_BUCKET) {
+    return { mediaId: null, warning: 'Photo skipped (R2 storage binding unavailable).' };
+  }
   const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
   const r2Key = `faculty/${personId}_${Date.now()}.${ext}`;
   const mediaId = `med_fac_${crypto.randomUUID().slice(0, 10)}`;
@@ -975,7 +992,7 @@ async function saveStaffProfilePhoto(
   )
     .bind(mediaId, r2Key, mime, displayName, displayName, displayName, displayName, bytes.byteLength)
     .run();
-  return mediaId;
+  return { mediaId };
 }
 
 function formatStaffCategory(cat: string): string {
@@ -1010,7 +1027,17 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
 
   return c.html(
     <AdminLayout title="Faculty & Staff" session={session} activeNav="faculty">
-      {msg && <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>}
+      {msg && (
+        <div
+          class={
+            msg.includes('⚠')
+              ? 'mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold'
+              : 'mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium'
+          }
+        >
+          {msg}
+        </div>
+      )}
       <h1 class="font-heading text-2xl font-bold text-forest-900 mb-5">Faculty &amp; Support Staff Directory</h1>
 
       <form method="post" action="/admin/faculty" enctype="multipart/form-data" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
@@ -1223,7 +1250,8 @@ adminExtendedRoutes.post('/faculty', requirePermission('faculty:manage'), async 
   const sortOrder = Number(form.sort_order ?? 50) || 50;
 
   const deptId = String(form.department_id ?? '').trim();
-  const photoMediaId = await saveStaffProfilePhoto(c.env, id, enName || 'Staff Member', form.photo_file);
+  const photoRes = await saveStaffProfilePhoto(c.env, id, enName || 'Staff Member', form.photo_file);
+  const photoMediaId = photoRes.mediaId;
   const stmts = [
     c.env.DB.prepare('INSERT INTO people (id, category, photo_media_id, sort_order, is_active) VALUES (?, ?, ?, ?, 1)').bind(id, cat, photoMediaId, sortOrder),
     c.env.DB.prepare('INSERT INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -1236,7 +1264,12 @@ adminExtendedRoutes.post('/faculty', requirePermission('faculty:manage'), async 
   }
   await c.env.DB.batch(stmts);
   await bumpContentVersion(c.env.DB);
-  return c.redirect('/admin/faculty?msg=Profile+published', 302);
+  const msgText = photoRes.warning
+    ? `Profile published. ⚠ ${photoRes.warning}`
+    : photoMediaId
+      ? 'Profile & photo published'
+      : 'Profile published';
+  return c.redirect(`/admin/faculty?msg=${encodeURIComponent(msgText)}`, 302);
 });
 
 adminExtendedRoutes.post('/faculty/:id/edit', requirePermission('faculty:manage'), async (c) => {
@@ -1255,7 +1288,8 @@ adminExtendedRoutes.post('/faculty/:id/edit', requirePermission('faculty:manage'
   const sortOrder = Number(form.sort_order ?? 50) || 50;
   const deptId = String(form.department_id ?? '').trim();
   const removePhoto = String(form.remove_photo ?? '') === '1';
-  const uploadedPhotoId = await saveStaffProfilePhoto(c.env, id, enName, form.photo_file);
+  const photoRes = await saveStaffProfilePhoto(c.env, id, enName, form.photo_file);
+  const uploadedPhotoId = photoRes.mediaId;
 
   if (uploadedPhotoId || removePhoto) {
     try {
@@ -1292,7 +1326,14 @@ adminExtendedRoutes.post('/faculty/:id/edit', requirePermission('faculty:manage'
   }
   await c.env.DB.batch(stmts);
   await bumpContentVersion(c.env.DB);
-  return c.redirect('/admin/faculty?msg=Profile+updated', 302);
+  const msgText = photoRes.warning
+    ? `Profile updated. ⚠ ${photoRes.warning}`
+    : uploadedPhotoId
+      ? 'Profile & photo updated'
+      : removePhoto
+        ? 'Profile updated & photo removed'
+        : 'Profile updated';
+  return c.redirect(`/admin/faculty?msg=${encodeURIComponent(msgText)}`, 302);
 });
 
 adminExtendedRoutes.post('/faculty/:id/delete', requirePermission('faculty:manage'), async (c) => {
