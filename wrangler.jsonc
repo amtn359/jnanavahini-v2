@@ -86,7 +86,10 @@
 				"binding": "AI"
 			},
 			// Attach custom_domain route ONLY during Phase 8 cutover (human-executed via Git tag):
-			// "routes": [{ "pattern": "jnanavahinikoppa.in", "custom_domain": true }],
+			"routes": [
+				{ "pattern": "jnanavahinikoppa.in", "custom_domain": true },
+				{ "pattern": "www.jnanavahinikoppa.in", "custom_domain": true }
+			],
 			"d1_databases": [
 				{
 					"binding": "DB",
