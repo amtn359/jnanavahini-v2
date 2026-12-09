@@ -6,19 +6,130 @@ import { AI_LIMITS, AI_MODELS } from '../config/models';
 import { SITE_CONFIG } from '../config/site';
 import { redact } from '../lib/log';
 import { searchContent } from '../lib/search';
-import { isPromptInjection, stripUnverifiedContacts } from '../lib/ai/guardrails';
+import {
+  detectPolicyReply,
+  isClearlyOffTopic,
+  isPromptInjection,
+  stripUnverifiedContacts,
+} from '../lib/ai/guardrails';
 import { matchZeroNeuronShortcut } from '../lib/ai/contact-router';
 
 export const chatRoutes = new Hono<{ Bindings: Env }>();
 
+const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/jnanavahini_pu_college_koppa/';
+const DEFAULT_INSTAGRAM_HANDLE = '@jnanavahini_pu_college_koppa';
+const DEFAULT_LANDLINE = '+91 8265 221234';
+
 const ChatSchema = z.object({
-  message: z.string().trim().min(1).max(600),
+  message: z.string().trim().min(1, 'Please enter a question.').max(1500, 'Please keep your message under 1,500 characters or ask one question at a time.'),
   lang: z.enum(['en', 'kn']).default('en'),
 });
+
+// Lightweight per-IP sliding window rate limiter (12 requests / 60s)
+const ipWindows = new Map<string, number[]>();
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 12;
+
+function isRateLimited(ip: string | undefined): boolean {
+  if (!ip) return false;
+  const now = Date.now();
+  const prev = (ipWindows.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+  if (prev.length >= RATE_LIMIT_MAX) {
+    ipWindows.set(ip, prev);
+    return true;
+  }
+  prev.push(now);
+  ipWindows.set(ip, prev);
+  if (ipWindows.size > 500) {
+    for (const [k, v] of ipWindows) {
+      const last = v[v.length - 1];
+      if (last === undefined || now - last >= RATE_LIMIT_WINDOW_MS) ipWindows.delete(k);
+    }
+  }
+  return false;
+}
 
 function todayIst(): string {
   const now = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
   return now.toISOString().slice(0, 10);
+}
+
+function shiftDaysIso(daysDelta: number): string {
+  const now = new Date(Date.now() + 5.5 * 60 * 60 * 1000 + daysDelta * 86_400_000);
+  return now.toISOString().slice(0, 10);
+}
+
+function formatEventDateTime(startsAt: string, endsAt?: string | null): string {
+  if (!startsAt) return '';
+  const datePart = startsAt.slice(0, 10);
+  const timeMatch = startsAt.match(/T(\d{2}):(\d{2})/);
+  if (!timeMatch) return datePart;
+  const h = Number(timeMatch[1]);
+  const m = timeMatch[2];
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  let out = `${datePart} at ${h12}:${m} ${suffix}`;
+  const endMatch = endsAt?.match(/T(\d{2}):(\d{2})/);
+  if (endMatch) {
+    const eh = Number(endMatch[1]);
+    const em = endMatch[2];
+    const esuf = eh >= 12 ? 'PM' : 'AM';
+    const eh12 = eh % 12 === 0 ? 12 : eh % 12;
+    out += ` – ${eh12}:${em} ${esuf}`;
+  }
+  return out;
+}
+
+async function loadSettingsMap(db: D1Database | undefined): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (!db) return map;
+  try {
+    const rows =
+      (
+        await db
+          .prepare(
+            `SELECT key, value FROM settings WHERE key IN (
+              'stat_students', 'stat_teaching_staff', 'stat_support_staff', 'school_phone',
+              'instagram_url', 'youtube_channel_url', 'facebook_url', 'whatsapp_channel_url',
+              'livestream_enabled', 'livestream_title_en', 'livestream_title_kn', 'livestream_url'
+            )`,
+          )
+          .all<{ key: string; value: string }>()
+      ).results ?? [];
+    for (const r of rows) {
+      if (r.value?.trim()) map.set(r.key, r.value.trim());
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return map;
+}
+
+interface MediaVideoRow {
+  youtube_id: string;
+  caption_en: string;
+  caption_kn: string;
+}
+
+async function loadYouTubeVideos(db: D1Database | undefined): Promise<MediaVideoRow[]> {
+  if (!db) return [];
+  try {
+    return (
+      (
+        await db
+          .prepare(
+            `SELECT youtube_id, COALESCE(caption_en, '') AS caption_en, COALESCE(caption_kn, '') AS caption_kn
+             FROM media
+             WHERE kind = 'youtube' AND youtube_id IS NOT NULL AND TRIM(youtube_id) != ''
+               AND consent_status IN ('not_required', 'obtained')
+             ORDER BY created_at DESC LIMIT 12`,
+          )
+          .all<MediaVideoRow>()
+      ).results ?? []
+    );
+  } catch {
+    return [];
+  }
 }
 
 async function logAiUsage(
@@ -41,13 +152,86 @@ async function logAiUsage(
   return id;
 }
 
+function buildHelpfulFallback(lang: 'en' | 'kn'): { answer: string; links: Array<{ label: string; url: string }> } {
+  return {
+    answer:
+      lang === 'kn'
+        ? `ಈ ವಿಷಯದ ನಿಖರ ಮಾಹಿತಿ ಸದ್ಯಕ್ಕೆ ನನ್ನ ಬಳಿ ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಶಾಲಾ ಕಚೇರಿ (${DEFAULT_LANDLINE}) ಅಥವಾ ಪಿಯು ಕಾಲೇಜು (8762564754) ಗೆ ಕರೆ ಮಾಡಿ, WhatsApp ಮಾಡಿ ಅಥವಾ ಆನ್‌ಲೈನ್ ವಿಚಾರಣೆ ಸಲ್ಲಿಸಿ.`
+        : `I don’t have verified details on that yet. Please call the School Office (${DEFAULT_LANDLINE}) or PU College (8762564754), message us on WhatsApp, or submit an online enquiry.`,
+    links: [
+      { label: lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ / ವಿಚಾರಣೆ' : 'Enquiry Form', url: `/${lang}/admissions` },
+      { label: 'WhatsApp Office', url: `https://wa.me/${SITE_CONFIG.contacts.puc.whatsappNumber}` },
+      { label: lang === 'kn' ? 'ಕಚೇರಿ ಸಂಪರ್ಕಿಸಿ' : 'Contact Office', url: `/${lang}/contact` },
+    ],
+  };
+}
+
+function deriveActionLinks(
+  query: string,
+  lang: 'en' | 'kn',
+  hits: Array<{ title: string; url: string }>,
+  matchedVideos: MediaVideoRow[],
+  livestreamUrl?: string,
+): Array<{ label: string; url: string }> {
+  const links: Array<{ label: string; url: string }> = [];
+  const seen = new Set<string>();
+  const add = (label: string, url: string) => {
+    if (!url || seen.has(url) || links.length >= 3) return;
+    seen.add(url);
+    links.push({ label, url });
+  };
+
+  for (const v of matchedVideos.slice(0, 2)) {
+    const title = (lang === 'kn' ? v.caption_kn || v.caption_en : v.caption_en || v.caption_kn) || 'Watch on YouTube';
+    add(`▶ ${title}`, `https://youtu.be/${v.youtube_id}`);
+  }
+  if (livestreamUrl && /(live|stream|watch|today|valedictory|samaropa|ರಜತ|ಲೈವ್|ಸಮಾರೋಪ)/i.test(query)) {
+    add(lang === 'kn' ? '🔴 ಲೈವ್ ವೀಕ್ಷಿಸಿ' : '🔴 Watch Live Stream', livestreamUrl);
+  }
+  for (const h of hits) {
+    add(h.title, h.url);
+  }
+  if (/(admi|apply|form|enrol|document|2027|ಪ್ರವೇಶ|ಅರ್ಜಿ)/i.test(query)) {
+    add(lang === 'kn' ? 'ಆನ್‌ಲೈನ್ ಪ್ರವೇಶಾತಿ ಅರ್ಜಿ' : 'Online Admissions Form', `/${lang}/admissions`);
+  }
+  if (/(event|valedictory|samaropa|souvenir|today|ಸಮಾರೋಪ|ಕಾರ್ಯಕ್ರಮ)/i.test(query)) {
+    add(lang === 'kn' ? 'ಕಾರ್ಯಕ್ರಮಗಳ ವೇಳಾಪಟ್ಟಿ' : 'Events Calendar', `/${lang}/events`);
+  }
+  if (/(result|topper|sslc|puc|ಫಲಿತಾಂಶ|ಟಾಪರ್)/i.test(query)) {
+    add(lang === 'kn' ? 'ಶೈಕ್ಷಣಿಕ ಫಲಿತಾಂಶಗಳು' : 'Academic Results', `/${lang}/results`);
+  }
+  if (/(video|youtube|gallery|photo|ವೀಡಿಯೊ|ಗ್ಯಾಲರಿ)/i.test(query)) {
+    add(lang === 'kn' ? 'ಫೋಟೋ ಮತ್ತು ವೀಡಿಯೊ ಗ್ಯಾಲರಿ' : 'Photo & Video Gallery', `/${lang}/gallery`);
+  }
+  if (links.length === 0) {
+    add(lang === 'kn' ? 'ಕಚೇರಿ ಸಂಪರ್ಕಿಸಿ' : 'Contact Office', `/${lang}/contact`);
+  }
+  return links;
+}
+
 chatRoutes.post('/api/chat', async (c) => {
+  const clientIp = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+  if (isRateLimited(clientIp)) {
+    return c.json(
+      {
+        error: 'Too many requests. Please wait a minute and try again.',
+        answer: 'Please wait a moment before sending another question, or reach our office on WhatsApp (8762564754).',
+        links: [{ label: 'WhatsApp Office', url: `https://wa.me/${SITE_CONFIG.contacts.puc.whatsappNumber}` }],
+      },
+      429,
+    );
+  }
+
   const body = await c.req.json().catch(() => null);
   const parsed = ChatSchema.safeParse(body);
-  if (!parsed.success) return c.json({ error: 'Invalid message' }, 400);
+  if (!parsed.success) {
+    const firstErr = parsed.error.issues[0]?.message ?? 'Invalid message.';
+    return c.json({ error: firstErr }, 400);
+  }
 
   const { message } = parsed.data;
-  const lang = parseLang(parsed.data.lang);
+  const hasKannadaScript = /[\u0C80-\u0CFF]/.test(message);
+  const lang = hasKannadaScript ? 'kn' : parseLang(parsed.data.lang);
 
   // 1. Refuse prompt injection (0 neurons)
   if (isPromptInjection(message)) {
@@ -70,7 +254,154 @@ chatRoutes.post('/api/chat', async (c) => {
     });
   }
 
-  // 2. Zero-neuron deterministic intent shortcut (0 LLM calls)
+  // 2. Policy guardrails BEFORE router (seat-for-donation, safety/ragging, LKG age, comparisons) — 0 neurons
+  const policy = detectPolicyReply(message, lang);
+  if (policy) {
+    const usageId = await logAiUsage(c.env?.DB, {
+      modelId: `policy:${policy.topic}`,
+      neurons: 0,
+      wasShortcut: true,
+      lang,
+      query: message,
+    });
+    return c.json({
+      id: usageId,
+      answer: stripUnverifiedContacts(policy.answer),
+      links: policy.links,
+      llmCalled: false,
+      neuronsUsed: 0,
+    });
+  }
+
+  // 3. Off-topic scope decline (0 neurons)
+  if (isClearlyOffTopic(message)) {
+    const usageId = await logAiUsage(c.env?.DB, {
+      modelId: 'guardrail-offtopic',
+      neurons: 0,
+      wasShortcut: true,
+      lang,
+      query: message,
+    });
+    return c.json({
+      id: usageId,
+      answer:
+        lang === 'kn'
+          ? 'ನಾನು ಜ್ಞಾನವಾಹಿನೀ ಶಿಕ್ಷಣ ಸಂಸ್ಥೆ, ನಚಿಕೇತ ಶಾಲೆ, ಪಿಯು ಕಾಲೇಜು, ನವಚೇತನ ಕೇಂದ್ರ ಮತ್ತು ಸೇವಾವಾಹಿನೀ ಟ್ರಸ್ಟ್ (ಕೊಪ್ಪ) ಕುರಿತ ಪ್ರಶ್ನೆಗಳಿಗೆ ಮಾತ್ರ ಸಹಾಯ ಮಾಡಬಲ್ಲೆ.'
+          : 'I can help only with official information about Jnanavahini Institutions, Nachiketha School, Jnanavahini PU College, Navachetana Centre, and Seva Vahini Trust in Koppa.',
+      links: [
+        { label: lang === 'kn' ? 'ಶೈಕ್ಷಣಿಕ ವಿಭಾಗಗಳು' : 'Explore Institutions', url: `/${lang}/wings` },
+        { label: lang === 'kn' ? 'ಕಚೇರಿ ಸಂಪರ್ಕಿಸಿ' : 'Contact Office', url: `/${lang}/contact` },
+      ],
+      llmCalled: false,
+      neuronsUsed: 0,
+    });
+  }
+
+  // 4. Live Social Media (Instagram / YouTube Channel) & Campus Video / Live Coverage lookup (0 neurons)
+  const qLower = message.toLowerCase();
+  if (/(insta|instagram|social\s*media|ಇನ್‌ಸ್ಟಾ|ಇನ್ಸ್ಟಾಗ್ರಾಮ್)/i.test(qLower)) {
+    const settings = await loadSettingsMap(c.env?.DB);
+    const igUrl = settings.get('instagram_url') || DEFAULT_INSTAGRAM_URL;
+    const ytUrl = settings.get('youtube_channel_url') || '';
+    const usageId = await logAiUsage(c.env?.DB, {
+      modelId: 'shortcut:social_instagram',
+      neurons: 0,
+      wasShortcut: true,
+      lang,
+      query: message,
+    });
+    const links: Array<{ label: string; url: string }> = [
+      { label: `Instagram (${DEFAULT_INSTAGRAM_HANDLE})`, url: igUrl },
+    ];
+    if (ytUrl) links.push({ label: 'YouTube Channel', url: ytUrl });
+    return c.json({
+      id: usageId,
+      answer:
+        lang === 'kn'
+          ? `ಜ್ಞಾನವಾಹಿನೀ ಪದವಿ ಪೂರ್ವ ಕಾಲೇಜಿನ ಅಧಿಕೃತ ಇನ್‌ಸ್ಟಾಗ್ರಾಮ್ ಹ್ಯಾಂಡಲ್: ${DEFAULT_INSTAGRAM_HANDLE} (${igUrl}).${ytUrl ? ` ಯೂಟ್ಯೂಬ್ ಚಾನೆಲ್: ${ytUrl}.` : ''}`
+          : `Jnanavahini PU College’s official Instagram handle is ${DEFAULT_INSTAGRAM_HANDLE} (${igUrl}).${ytUrl ? ` YouTube Channel: ${ytUrl}.` : ''}`,
+      links,
+      llmCalled: false,
+      neuronsUsed: 0,
+    });
+  }
+
+  if (/(youtube|video|videos|live\s*coverage|livestream|watch\s+live|broadcast|ಯೂಟ್ಯೂಬ್|ವೀಡಿಯೊ|ಲೈವ್)/i.test(qLower)) {
+    const [settings, videos] = await Promise.all([
+      loadSettingsMap(c.env?.DB),
+      loadYouTubeVideos(c.env?.DB),
+    ]);
+    const liveEnabled = settings.get('livestream_enabled') === '1';
+    const liveUrl = settings.get('livestream_url') || '';
+    const liveTitle =
+      (lang === 'kn' ? settings.get('livestream_title_kn') : settings.get('livestream_title_en')) ||
+      settings.get('livestream_title_en') ||
+      'Campus Event Livestream';
+    const ytChannel = settings.get('youtube_channel_url') || '';
+
+    // Rank videos matching query tokens
+    const tokens = qLower
+      .replace(/[^a-z0-9\u0C80-\u0CFF\s]/gi, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'you', 'link', 'links', 'video', 'videos', 'youtube'].includes(t));
+
+    const scored = videos
+      .map((v) => {
+        const hay = `${v.caption_en} ${v.caption_kn}`.toLowerCase();
+        const score = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
+        return { v, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const matched = scored.filter((s) => s.score > 0).map((s) => s.v);
+    const displayVideos = matched.length > 0 ? matched.slice(0, 4) : videos.slice(0, 4);
+
+    if (displayVideos.length > 0 || (liveEnabled && liveUrl) || ytChannel) {
+      const lines: string[] = [];
+      const links: Array<{ label: string; url: string }> = [];
+      if (liveEnabled && liveUrl) {
+        lines.push(
+          lang === 'kn'
+            ? `🔴 ನೇರ ಪ್ರಸಾರ (Live): ${liveTitle} — ${liveUrl}`
+            : `🔴 Live Now: ${liveTitle} — ${liveUrl}`,
+        );
+        links.push({ label: `🔴 ${liveTitle}`, url: liveUrl });
+      }
+      if (displayVideos.length > 0) {
+        lines.push(
+          lang === 'kn' ? 'ಅಧಿಕೃತ YouTube ವೀಡಿಯೊಗಳು:' : 'Official Campus YouTube Videos:',
+        );
+        for (const v of displayVideos) {
+          const cap = (lang === 'kn' ? v.caption_kn || v.caption_en : v.caption_en || v.caption_kn) || 'Campus Video';
+          const url = `https://youtu.be/${v.youtube_id}`;
+          lines.push(`• ${cap}: ${url}`);
+          if (links.length < 3) links.push({ label: `▶ ${cap}`, url });
+        }
+      }
+      if (ytChannel && links.length < 3) {
+        links.push({ label: 'YouTube Channel', url: ytChannel });
+      }
+      if (links.length < 3) {
+        links.push({ label: lang === 'kn' ? 'ವೀಡಿಯೊ ಗ್ಯಾಲರಿ' : 'Photo & Video Gallery', url: `/${lang}/gallery` });
+      }
+      const usageId = await logAiUsage(c.env?.DB, {
+        modelId: 'shortcut:youtube_media',
+        neurons: 0,
+        wasShortcut: true,
+        lang,
+        query: message,
+      });
+      return c.json({
+        id: usageId,
+        answer: lines.join('\n'),
+        links,
+        llmCalled: false,
+        neuronsUsed: 0,
+      });
+    }
+  }
+
+  // 5. Zero-neuron deterministic intent shortcut (0 LLM calls)
   const shortcut = matchZeroNeuronShortcut(message, lang);
   if (shortcut) {
     const usageId = await logAiUsage(c.env?.DB, {
@@ -89,7 +420,7 @@ chatRoutes.post('/api/chat', async (c) => {
     });
   }
 
-  // 3. Retrieve FTS5 context + check daily neuron cap (90% threshold)
+  // 6. Retrieve FTS5 context + check daily neuron cap (90% threshold)
   const hits = c.env?.DB ? await searchContent(c.env.DB, message, lang, 6) : [];
   let usedToday = 0;
   if (c.env?.DB) {
@@ -101,10 +432,8 @@ chatRoutes.post('/api/chat', async (c) => {
 
   const budgetExceeded = usedToday >= AI_LIMITS.dailyFreeNeuronCap * AI_LIMITS.faqFallbackThresholdRatio;
   if (!c.env?.AI || budgetExceeded) {
-    const fallbackText =
-      hits.length > 0
-        ? hits.map((h) => `• ${h.title}: ${h.snippet}`).join('\n')
-        : `Please contact School Office (${SITE_CONFIG.contacts.school.email}) or PU College (${SITE_CONFIG.contacts.puc.email} / 8762564754).`;
+    const fb = buildHelpfulFallback(lang);
+    const fallbackText = hits.length > 0 ? hits.map((h) => `• ${h.title}: ${h.snippet}`).join('\n') : fb.answer;
     const usageId = await logAiUsage(c.env?.DB, {
       modelId: 'fts5-fallback',
       neurons: 0,
@@ -115,48 +444,135 @@ chatRoutes.post('/api/chat', async (c) => {
     return c.json({
       id: usageId,
       answer: stripUnverifiedContacts(fallbackText),
-      links: hits.slice(0, 3).map((h) => ({ label: h.title, url: h.url })),
+      links: hits.length > 0 ? hits.slice(0, 3).map((h) => ({ label: h.title, url: h.url })) : fb.links,
       llmCalled: false,
       neuronsUsed: 0,
     });
   }
 
-  // 4. Workers AI via AI Gateway with model fallback chain + live upcoming events context
-  let upcomingEventsText = '';
+  // 7. Build Live D1 Context (Settings, Events with full times & guests, Results, YouTube Videos)
+  const [settings, videos] = await Promise.all([
+    loadSettingsMap(c.env?.DB),
+    loadYouTubeVideos(c.env?.DB),
+  ]);
+
+  const statStudents = settings.get('stat_students') || '744+';
+  const statTeaching = settings.get('stat_teaching_staff') || '42';
+  const statSupport = settings.get('stat_support_staff') || '14';
+  const schoolPhone = settings.get('school_phone') || DEFAULT_LANDLINE;
+  const igUrl = settings.get('instagram_url') || DEFAULT_INSTAGRAM_URL;
+  const ytChannel = settings.get('youtube_channel_url') || '';
+  const liveEnabled = settings.get('livestream_enabled') === '1';
+  const liveUrl = liveEnabled ? settings.get('livestream_url') || '' : '';
+  const liveTitle =
+    (lang === 'kn' ? settings.get('livestream_title_kn') : settings.get('livestream_title_en')) ||
+    settings.get('livestream_title_en') ||
+    '';
+
+  let eventsText = '';
+  let resultsText = '';
   if (c.env?.DB) {
     try {
       const evRows = (
         await c.env.DB.prepare(
-          `SELECT e.starts_at, e.location, ei.title
+          `SELECT e.starts_at, e.ends_at, e.location,
+                  COALESCE(NULLIF(ei.title, ''), en.title) AS title,
+                  COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
            FROM events e
-           JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-           WHERE e.status = 'published' AND substr(e.starts_at, 1, 10) >= ?
-           ORDER BY e.starts_at ASC LIMIT 5`,
+           LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+           LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+           WHERE e.status = 'published'
+             AND substr(e.starts_at, 1, 10) >= ?
+             AND substr(e.starts_at, 1, 10) <= ?
+           ORDER BY e.starts_at ASC LIMIT 8`,
         )
-          .bind(lang, todayIst())
-          .all<{ starts_at: string; location: string; title: string }>()
+          .bind(lang, shiftDaysIso(-7), shiftDaysIso(35))
+          .all<{ starts_at: string; ends_at: string | null; location: string; title: string; description: string }>()
       ).results ?? [];
       if (evRows.length > 0) {
-        upcomingEventsText =
-          'Upcoming Campus Events:\n' +
-          evRows.map((ev) => `- ${ev.starts_at.slice(0, 10)}: ${ev.title} (${ev.location})`).join('\n');
+        eventsText =
+          'Campus Events (past 7 days & upcoming 35 days):\n' +
+          evRows
+            .map((ev) => {
+              const dt = formatEventDateTime(ev.starts_at, ev.ends_at);
+              const desc = ev.description ? ` — ${ev.description.replace(/\s+/g, ' ').slice(0, 260)}` : '';
+              return `- ${dt}: ${ev.title} (${ev.location})${desc}`;
+            })
+            .join('\n');
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+
+    try {
+      const resRows = (
+        await c.env.DB.prepare(
+          `SELECT academic_year, exam_name, pass_percentage, topper_name, topper_score,
+                  highlight_en, highlight_kn
+           FROM results
+           ORDER BY sort_order ASC, academic_year DESC LIMIT 6`,
+        ).all<{
+          academic_year: string;
+          exam_name: string;
+          pass_percentage: number | null;
+          topper_name: string | null;
+          topper_score: string | null;
+          highlight_en: string;
+          highlight_kn: string;
+        }>()
+      ).results ?? [];
+      if (resRows.length > 0) {
+        resultsText =
+          'Verified Academic Results:\n' +
+          resRows
+            .map((r) => {
+              const hi = lang === 'kn' ? r.highlight_kn || r.highlight_en : r.highlight_en;
+              const top = r.topper_name ? ` Topper: ${r.topper_name}${r.topper_score ? ` (${r.topper_score})` : ''}.` : '';
+              return `- ${r.academic_year} ${r.exam_name}: ${r.pass_percentage ?? 100}% pass.${top} ${hi}`.trim();
+            })
+            .join('\n');
       }
     } catch {
       // Non-fatal fallback
     }
   }
-  const contextText = [upcomingEventsText, hits.map((h) => `[${h.title}](${h.url}): ${h.snippet}`).join('\n')]
+
+  const videosText =
+    videos.length > 0
+      ? 'Official Campus YouTube Videos:\n' +
+        videos
+          .slice(0, 8)
+          .map((v) => `- ${v.caption_en || v.caption_kn || 'Campus Video'}: https://youtu.be/${v.youtube_id}`)
+          .join('\n')
+      : '';
+
+  const liveText = liveUrl ? `Active Event Livestream: ${liveTitle || 'Live Coverage'} — ${liveUrl}` : '';
+
+  const contextText = [
+    liveText,
+    eventsText,
+    resultsText,
+    videosText,
+    hits.map((h) => `[${h.title}](${h.url}): ${h.snippet}`).join('\n'),
+  ]
     .filter(Boolean)
     .join('\n\n');
+
   const systemPrompt = [
-    `You are JnanaMitra, the official bilingual assistant for ${SITE_CONFIG.institution.nameEn} (Kalidasa Road, Koppa – 577126, Karnataka; founded May 23, 2002; Silver Jubilee 2002–2026).`,
-    `Today (IST): ${todayIst()}. Reply concisely in ${lang === 'kn' ? 'Kannada' : 'English'}.`,
-    'Never invent fee amounts, phone numbers, or emails. Only cite verified facts below. Always refer to PU admissions as "PUC" (not "II PUC").',
-    'Key Verified Facts: 742+ students (Pre-KG to PUC + Navachetana) & 50 staff; 12 consecutive years 100% SSLC (1st in Koppa Taluk, 6th in State); maiden 2025–26 II PUC board batch 100% pass (11 students: 8 Distinctions, 3 First Class; only 100% PU college in Koppa Taluk); PU streams PCMB, PCMC, EBCA with JEE/NEET/K-CET/CA & CS coaching, >95% SSLC merit fee concession & separate Boys/Girls hostels; daily 9:30 AM start with 30-min morning prayer; 20+ yrs free Sharada Prasada mid-day meals by Sringeri Sri Matha; 30-computer lab, Science Labs, DigiLab, weekly Prathibha Pradarshini; Navachetana 100% Free Special Education since Feb 26, 2006; Silver Jubilee ₹2.30 Cr Rajatha Bhavana inaugurated Dec 5, 2026.',
-    'Leadership: Hon. President Sri S.V. Venkateshmurthy, Society President Dr. G.S. Mahabala, Secretary Sri K.C. Asthik Hebbar, Trust President Sri B.K. Ganesh Rao, Principal Sri Pradeep K.R., Primary Headmistress Smt. Asha T.V.',
-    `Verified Contacts: School=${SITE_CONFIG.contacts.school.email}, PU=${SITE_CONFIG.contacts.puc.email} (8762564754 / 9481425791 / 9611045212), Trust=${SITE_CONFIG.contacts.trust.email}.`,
-    'Verified Bank Accounts: (1) Seva Vahini Trust (80G/12A/CSR): Karnataka Bank Koppa, SB A/c 4102500101084001, IFSC KARB0000410. (2) Silver Jubilee Appeal: Indian Bank Koppa, Jnanavahini Shikshana samsthe Rajatha Mahothsava Samithi, SB A/c 8399328620, IFSC IDIB000K047.',
-    contextText ? `Context:\n${contextText}` : '',
+    `You are JnanaMitra, the official bilingual assistant for ${SITE_CONFIG.institution.nameEn} (Kalidasa Road, Koppa – 577126, Karnataka; Prabodhini Shishu Mandira started 1998; Nachiketha School founded May 23, 2002 with 7 students; Silver Jubilee 2002–2026).`,
+    `Today (IST): ${todayIst()}. Reply concisely and helpfully in ${lang === 'kn' ? 'Kannada' : 'English'}.`,
+    'STRICT GROUNDING RULES: Answer ONLY from the verified facts and live context below. NEVER invent fee amounts, minimum ages, safety/anti-ragging policies, student-teacher ratios, phone numbers, or emails. If a specific fact is not present below, warmly say you do not have that verified detail yet and invite the parent to call 8762564754 or ' +
+      schoolPhone +
+      ' (NEVER reply with just "Not provided." or "ಮಾಹಿತಿ ಇಲ್ಲ."). If the user asks a multi-part question, answer every part concisely using numbered points. Always refer to PU admissions as "PUC" (not "II PUC").',
+    `Live Campus Stats: ${statStudents} students (Pre-KG to PUC + Navachetana), ${statTeaching} teaching staff + ${statSupport} support staff.`,
+    'Curriculum & Medium: Follows Karnataka State Syllabus (NOT CBSE). Prabodhini Shishu Mandira (Pre-KG/LKG/UKG) is Kannada medium; Nachiketha Higher Primary School, Jnanavahini High School, and Jnanavahini PU College are English medium.',
+    'Academics & Results: 12 consecutive years 100% SSLC (1st in Koppa Taluk, 6th in State); maiden 2025–26 II PUC board batch 100% pass (11 students: 8 Distinctions, 3 First Class; college topper Bhavesh Patel with 559/600; only 100% PU college in Koppa Taluk); PU streams PCMB, PCMC, EBCA/EBAC with Day-1 JEE/NEET/K-CET & CA/CS Foundation coaching, >95% SSLC merit fee concession & separate Boys/Girls hostels.',
+    'Campus Life & Transport: Daily 9:30 AM start with 30-min morning prayer; 20+ yrs free Sharada Prasada mid-day meals by Sringeri Sri Matha; 30-computer lab, Science Labs, DigiLab, weekly Prathibha Pradarshini; safe rural school bus transport covering Koppa, Sringeri, N.R. Pura & Balehonnur surrounding areas; Navachetana 100% Free Special Education since Feb 26, 2006.',
+    'Admissions Documents: Birth Certificate / Transfer Certificate (TC), previous Marks Card, Aadhaar copy, and passport-size photographs (apply online at /admissions or visit campus office).',
+    'Leadership: Seva Vahini Trust (R.) President Sri B.K. Ganesh Rao, Hon. President Sri S.V. Venkatesha Murthy; Jnanavahini Education Society (R.) President Dr. G.S. Mahabala, Vice President Sri K.R. Gopala Gowda, Secretary Sri K.C. Asthik Hebbar; Principal (PU College & High School) Sri Pradeep K.R. (8762564754); Primary Headmistress Smt. Asha T.V.',
+    `Verified Contacts & Social: School Office=${schoolPhone} / ${SITE_CONFIG.contacts.school.email}; PU College=${SITE_CONFIG.contacts.puc.email} (8762564754 / 9481425791 / 9611045212); Trust=${SITE_CONFIG.contacts.trust.email}; PU College Instagram=${DEFAULT_INSTAGRAM_HANDLE} (${igUrl})${ytChannel ? `; YouTube=${ytChannel}` : ''}.`,
+    'Verified Bank Accounts & 80G: (1) Seva Vahini Trust (80G/12A/CSR): Karnataka Bank Koppa, SB A/c 4102500101084001, IFSC KARB0000410, UPI sevavahinitrust@kbl. (2) Silver Jubilee ₹5 Cr Appeal / Rajatha Bhavana: Indian Bank Koppa, Jnanavahini Shikshana samsthe Rajatha Mahothsava Samithi, SB A/c 8399328620, IFSC IDIB000K047, UPI rajathamahotsavasaithi@indianbk. For 80G tax receipts, email payment receipt + PAN to sevavahinitrust@gmail.com.',
+    contextText ? `Live Context:\n${contextText}` : '',
   ].join('\n');
 
   const models = [AI_MODELS.chatPrimary, ...AI_MODELS.chatFallbacks];
@@ -172,14 +588,15 @@ chatRoutes.post('/api/chat', async (c) => {
             { role: 'system', content: systemPrompt },
             { role: 'user', content: message },
           ],
-          max_tokens: AI_LIMITS.maxChatOutputTokens,
+          temperature: 0.1,
+          max_tokens: Math.min(AI_LIMITS.maxChatOutputTokens, 260),
         } as never,
         c.env.AI_GATEWAY_ID
           ? { gateway: { id: c.env.AI_GATEWAY_ID, cacheTtl: AI_LIMITS.cacheTtlSeconds } }
           : undefined,
       )) as { response?: string };
       if (result?.response) {
-        answer = stripUnverifiedContacts(result.response);
+        answer = stripUnverifiedContacts(result.response.trim());
         usedModel = model;
         break;
       }
@@ -188,9 +605,20 @@ chatRoutes.post('/api/chat', async (c) => {
     }
   }
 
-  const finalAnswer =
-    answer ||
-    `For accurate details, please contact School Office (${SITE_CONFIG.contacts.school.email}) or PU College (8762564754).`;
+  // Replace terse unhelpful responses ("Not provided.", "ಮಾಹಿತಿ ಇಲ್ಲ.") with warm bilingual handoff
+  const isTerseNotFound =
+    !answer ||
+    answer.length < 28 && /^(not provided|no information|ಮಾಹಿತಿ ಇಲ್ಲ|ಲಭ್ಯವಿಲ್ಲ)\.?$/i.test(answer.trim());
+
+  const fb = buildHelpfulFallback(lang);
+  const finalAnswer = isTerseNotFound ? fb.answer : answer;
+  const actionLinks = isTerseNotFound
+    ? fb.links
+    : deriveActionLinks(message, lang, hits, videos.filter((v) => {
+        const cap = `${v.caption_en} ${v.caption_kn}`.toLowerCase();
+        return qLower.split(/\s+/).some((tok) => tok.length >= 4 && cap.includes(tok));
+      }), liveUrl);
+
   const usageId = await logAiUsage(c.env?.DB, {
     modelId: usedModel,
     neurons: 120,
@@ -202,7 +630,7 @@ chatRoutes.post('/api/chat', async (c) => {
   return c.json({
     id: usageId,
     answer: finalAnswer,
-    links: hits.slice(0, 3).map((h) => ({ label: h.title, url: h.url })),
+    links: actionLinks,
     llmCalled: true,
     neuronsUsed: 120,
   });
