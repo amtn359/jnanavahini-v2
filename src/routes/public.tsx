@@ -202,7 +202,7 @@ async function fetchInstagramUrl(db: D1Database | undefined): Promise<string> {
 async function fetchActivePeople(
   db: D1Database | undefined,
   lang: 'en' | 'kn',
-): Promise<Array<{ name: string; role: string; qual: string; category: string }>> {
+): Promise<Array<{ name: string; role: string; qual: string; category: string; photoKey: string }>> {
   if (!db) return [];
   try {
     const rows =
@@ -210,10 +210,12 @@ async function fetchActivePeople(
         await db
           .prepare(
             `SELECT p.category,
+                    COALESCE(m.legacy_r2_key, '') AS photo_key,
                     COALESCE(NULLIF(pi.full_name, ''), en.full_name) AS full_name,
                     COALESCE(NULLIF(pi.designation, ''), en.designation) AS designation,
                     COALESCE(NULLIF(pi.qualification, ''), en.qualification, '') AS qualification
              FROM people p
+             LEFT JOIN media m ON m.id = p.photo_media_id
              LEFT JOIN people_i18n pi ON pi.person_id = p.id AND pi.lang = ?
              LEFT JOIN people_i18n en ON en.person_id = p.id AND en.lang = 'en'
              WHERE p.is_active = 1
@@ -227,6 +229,7 @@ async function fetchActivePeople(
       role: r.designation ?? '',
       qual: r.qualification ?? '',
       category: r.category ?? 'teaching',
+      photoKey: r.photo_key ?? '',
     }));
   } catch {
     return [];
@@ -913,6 +916,7 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
           role: lang === 'kn' ? p.roleKn : p.roleEn,
           qual: '',
           category: 'trust',
+          photoKey: '',
         }));
   const displaySociety =
     societyMembers.length > 0
@@ -922,6 +926,7 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
           role: lang === 'kn' ? p.roleKn : p.roleEn,
           qual: '',
           category: 'leadership',
+          photoKey: '',
         }));
   const pillars = [
     {
@@ -1303,9 +1308,14 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
               </h3>
               <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {displayTrust.map((p) => (
-                  <div class="bg-cream rounded-xl p-4 border border-saffron-400/35">
-                    <div class="font-bold text-forest-900 text-sm">{p.name}</div>
-                    <div class="text-xs text-slate-600 mt-1">{p.role}</div>
+                  <div class="bg-cream rounded-xl p-4 border border-saffron-400/35 flex items-start gap-3">
+                    {p.photoKey ? (
+                      <img src={`/api/media/${p.photoKey}`} alt={p.name} loading="lazy" class="w-10 h-10 rounded-full object-cover border border-saffron-400/50 shrink-0" />
+                    ) : null}
+                    <div class="min-w-0">
+                      <div class="font-bold text-forest-900 text-sm">{p.name}</div>
+                      <div class="text-xs text-slate-600 mt-1">{p.role}</div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1318,9 +1328,14 @@ publicRoutes.get('/:lang{(en|kn)}/about', async (c) => {
               </h3>
               <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {displaySociety.map((p) => (
-                  <div class="bg-cream rounded-xl p-4 border border-slate-200/80">
-                    <div class="font-bold text-forest-900 text-sm">{p.name}</div>
-                    <div class="text-xs text-slate-600 mt-1">{p.role}</div>
+                  <div class="bg-cream rounded-xl p-4 border border-slate-200/80 flex items-start gap-3">
+                    {p.photoKey ? (
+                      <img src={`/api/media/${p.photoKey}`} alt={p.name} loading="lazy" class="w-10 h-10 rounded-full object-cover border border-slate-300 shrink-0" />
+                    ) : null}
+                    <div class="min-w-0">
+                      <div class="font-bold text-forest-900 text-sm">{p.name}</div>
+                      <div class="text-xs text-slate-600 mt-1">{p.role}</div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1350,36 +1365,9 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
       ).results ?? []
     : [];
 
-  let facultyList: Array<{ name: string; role: string; qual: string; category: string }> = [];
+  let facultyList: Array<{ name: string; role: string; qual: string; category: string; photoKey: string }> = [];
   if (db) {
-    try {
-      const rows =
-        (
-          await db
-            .prepare(
-              `SELECT p.category, COALESCE(pi.full_name, en.full_name) AS full_name,
-                      COALESCE(pi.designation, en.designation) AS designation,
-                      COALESCE(pi.qualification, en.qualification, '') AS qualification
-               FROM people p
-               LEFT JOIN people_i18n pi ON pi.person_id = p.id AND pi.lang = ?
-               LEFT JOIN people_i18n en ON en.person_id = p.id AND en.lang = 'en'
-               WHERE p.is_active = 1
-               ORDER BY p.sort_order ASC, full_name ASC`,
-            )
-            .bind(lang)
-            .all<Record<string, string>>()
-        ).results ?? [];
-      facultyList = rows
-        .filter((r) => r.full_name)
-        .map((r) => ({
-          name: r.full_name ?? '',
-          role: r.designation || '',
-          qual: r.qualification || '',
-          category: (r.category || 'teaching').toLowerCase(),
-        }));
-    } catch {
-      // people table fallback
-    }
+    facultyList = await fetchActivePeople(db, lang);
   }
   if (!facultyList.length) {
     facultyList = LEADERSHIP_ROSTER.map((l) => ({
@@ -1387,6 +1375,7 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
       role: lang === 'kn' ? l.roleKn : l.roleEn,
       qual: '',
       category: l.category,
+      photoKey: '',
     }));
   }
 
@@ -1576,9 +1565,18 @@ publicRoutes.get('/:lang{(en|kn)}/wings', async (c) => {
                 data-faculty-cat={member.category}
                 class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5"
               >
-                <div class="w-11 h-11 rounded-full bg-forest-900 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0 border border-saffron-400/40 shadow-xs">
-                  {getTwoLetterInitials(member.name)}
-                </div>
+                {member.photoKey ? (
+                  <img
+                    src={`/api/media/${member.photoKey}`}
+                    alt={member.name}
+                    loading="lazy"
+                    class="w-11 h-11 rounded-full object-cover border border-saffron-400/50 shadow-xs shrink-0"
+                  />
+                ) : (
+                  <div class="w-11 h-11 rounded-full bg-forest-900 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0 border border-saffron-400/40 shadow-xs">
+                    {getTwoLetterInitials(member.name)}
+                  </div>
+                )}
                 <div class="min-w-0">
                   <div class="font-bold text-forest-900 text-sm">{member.name}</div>
                   <div class="text-xs text-slate-600 mt-0.5">{member.role}</div>
@@ -3011,6 +3009,7 @@ publicRoutes.get('/:lang{(en|kn)}/faculty', async (c) => {
           role: lang === 'kn' ? p.roleKn : p.roleEn,
           qual: '',
           category: 'trust',
+          photoKey: '',
         }));
 
   const societyList =
@@ -3021,6 +3020,7 @@ publicRoutes.get('/:lang{(en|kn)}/faculty', async (c) => {
           role: lang === 'kn' ? p.roleKn : p.roleEn,
           qual: '',
           category: 'leadership',
+          photoKey: '',
         }));
 
   return c.html(
@@ -3044,9 +3044,11 @@ publicRoutes.get('/:lang{(en|kn)}/faculty', async (c) => {
           <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {trustList.map((p) => (
               <div class="bg-white p-5 rounded-2xl border border-saffron-400/40 shadow-sm flex items-start gap-3.5">
-                <div class="w-11 h-11 rounded-full bg-forest-900 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">
-                  {getTwoLetterInitials(p.name)}
-                </div>
+                {p.photoKey ? (
+                  <img src={`/api/media/${p.photoKey}`} alt={p.name} loading="lazy" class="w-11 h-11 rounded-full object-cover border border-saffron-400/50 shrink-0" />
+                ) : (
+                  <div class="w-11 h-11 rounded-full bg-forest-900 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">{getTwoLetterInitials(p.name)}</div>
+                )}
                 <div class="min-w-0">
                   <h3 class="font-heading font-bold text-forest-900 text-base">{p.name}</h3>
                   <p class="text-xs sm:text-sm text-slate-600 mt-0.5">{p.role}</p>
@@ -3068,9 +3070,11 @@ publicRoutes.get('/:lang{(en|kn)}/faculty', async (c) => {
           <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {societyList.map((p) => (
               <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5">
-                <div class="w-11 h-11 rounded-full bg-forest-800 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">
-                  {getTwoLetterInitials(p.name)}
-                </div>
+                {p.photoKey ? (
+                  <img src={`/api/media/${p.photoKey}`} alt={p.name} loading="lazy" class="w-11 h-11 rounded-full object-cover border border-saffron-400/50 shrink-0" />
+                ) : (
+                  <div class="w-11 h-11 rounded-full bg-forest-800 text-saffron-400 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">{getTwoLetterInitials(p.name)}</div>
+                )}
                 <div class="min-w-0">
                   <h3 class="font-heading font-bold text-forest-900 text-base">{p.name}</h3>
                   <p class="text-xs sm:text-sm text-slate-600 mt-0.5">{p.role}</p>
@@ -3090,9 +3094,11 @@ publicRoutes.get('/:lang{(en|kn)}/faculty', async (c) => {
             <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {teaching.map((p) => (
                 <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5">
-                  <div class="w-11 h-11 rounded-full bg-emerald-50 text-forest-900 border border-emerald-200 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">
-                    {getTwoLetterInitials(p.name)}
-                  </div>
+                  {p.photoKey ? (
+                    <img src={`/api/media/${p.photoKey}`} alt={p.name} loading="lazy" class="w-11 h-11 rounded-full object-cover border border-saffron-400/50 shrink-0" />
+                  ) : (
+                    <div class="w-11 h-11 rounded-full bg-emerald-50 text-forest-900 border border-emerald-200 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">{getTwoLetterInitials(p.name)}</div>
+                  )}
                   <div class="min-w-0">
                     <h3 class="font-bold text-forest-900 text-sm">{p.name}</h3>
                     <p class="text-xs text-slate-600 mt-0.5">{p.role}</p>
@@ -3113,9 +3119,11 @@ publicRoutes.get('/:lang{(en|kn)}/faculty', async (c) => {
             <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {support.map((p) => (
                 <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-start gap-3.5">
-                  <div class="w-11 h-11 rounded-full bg-slate-100 text-forest-900 border border-slate-200 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">
-                    {getTwoLetterInitials(p.name)}
-                  </div>
+                  {p.photoKey ? (
+                    <img src={`/api/media/${p.photoKey}`} alt={p.name} loading="lazy" class="w-11 h-11 rounded-full object-cover border border-saffron-400/50 shrink-0" />
+                  ) : (
+                    <div class="w-11 h-11 rounded-full bg-slate-100 text-forest-900 border border-slate-200 font-heading font-extrabold text-sm flex items-center justify-center shrink-0">{getTwoLetterInitials(p.name)}</div>
+                  )}
                   <div class="min-w-0">
                     <h3 class="font-bold text-forest-900 text-sm">{p.name}</h3>
                     <p class="text-xs text-slate-600 mt-0.5">{p.role}</p>

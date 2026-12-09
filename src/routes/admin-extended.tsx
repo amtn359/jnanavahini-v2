@@ -953,6 +953,31 @@ adminExtendedRoutes.post('/knowledge/sync', requirePermission('ai_kb:manage'), a
 // ---------------------------------------------------------------------------
 // 5. Faculty & Staff CRUD
 // ---------------------------------------------------------------------------
+async function saveStaffProfilePhoto(
+  env: Env,
+  personId: string,
+  displayName: string,
+  rawFile: unknown,
+): Promise<string | null> {
+  if (!(rawFile instanceof File) || rawFile.size === 0) return null;
+  if (rawFile.size > 5 * 1024 * 1024) return null;
+  const mime = (rawFile.type || 'image/jpeg').toLowerCase();
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime)) return null;
+  if (!env.MEDIA_BUCKET) return null;
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const r2Key = `faculty/${personId}_${Date.now()}.${ext}`;
+  const mediaId = `med_fac_${crypto.randomUUID().slice(0, 10)}`;
+  const bytes = await rawFile.arrayBuffer();
+  await env.MEDIA_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: mime } });
+  await env.DB.prepare(
+    `INSERT INTO media (id, kind, legacy_r2_key, mime_type, alt_en, alt_kn, caption_en, caption_kn, consent_status, size_bytes)
+     VALUES (?, 'image', ?, ?, ?, ?, ?, ?, 'not_required', ?)`,
+  )
+    .bind(mediaId, r2Key, mime, displayName, displayName, displayName, displayName, bytes.byteLength)
+    .run();
+  return mediaId;
+}
+
 function formatStaffCategory(cat: string): string {
   if (cat === 'trust') return 'Leadership · Seva Vahini Trust (R.)';
   if (cat === 'leadership') return 'Leadership · Jnanavahini Education Society (R.)';
@@ -970,10 +995,12 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
   ).results ?? [];
   const people = (
     await c.env.DB.prepare(
-      `SELECT p.id, p.category, p.sort_order, en.full_name AS en_name, en.designation AS en_desig,
+      `SELECT p.id, p.category, p.sort_order, p.photo_media_id, COALESCE(m.legacy_r2_key, '') AS photo_key,
+              en.full_name AS en_name, en.designation AS en_desig,
               en.qualification AS qual, en.bio AS bio, kn.full_name AS kn_name, kn.designation AS kn_desig,
               (SELECT pd.department_id FROM people_departments pd WHERE pd.person_id = p.id LIMIT 1) AS dept_id
        FROM people p
+       LEFT JOIN media m ON m.id = p.photo_media_id
        LEFT JOIN people_i18n en ON en.person_id = p.id AND en.lang = 'en'
        LEFT JOIN people_i18n kn ON kn.person_id = p.id AND kn.lang = 'kn'
        WHERE p.is_active = 1
@@ -986,7 +1013,7 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
       {msg && <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>}
       <h1 class="font-heading text-2xl font-bold text-forest-900 mb-5">Faculty &amp; Support Staff Directory</h1>
 
-      <form method="post" action="/admin/faculty" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
+      <form method="post" action="/admin/faculty" enctype="multipart/form-data" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div>
@@ -1039,9 +1066,15 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
             <input id="fac-kn-desig" name="kn_desig" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
           </div>
         </div>
-        <div>
-          <label for="fac-bio" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Short Note / Years of Service (optional)</label>
-          <input id="fac-bio" name="bio" placeholder="e.g., 15 years teaching SSLC & PUC Physics" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label for="fac-bio" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Short Note / Years of Service (optional)</label>
+            <input id="fac-bio" name="bio" placeholder="e.g., 15 years teaching SSLC & PUC Physics" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="fac-photo" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Profile Photo (JPG/PNG/WebP, max 5 MB)</label>
+            <input id="fac-photo" name="photo_file" type="file" accept="image/jpeg,image/png,image/webp" class="w-full border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white" />
+          </div>
         </div>
         <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
           Save &amp; Publish Profile
@@ -1085,9 +1118,13 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
             >
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="flex items-center gap-3 min-w-0">
-                  <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-forest-900 font-bold text-xs flex items-center justify-center shrink-0">
-                    {initials}
-                  </div>
+                  {p.photo_key ? (
+                    <img src={`/api/media/${p.photo_key}`} alt={p.en_name} loading="lazy" class="w-10 h-10 rounded-xl object-cover border border-emerald-200 shrink-0" />
+                  ) : (
+                    <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-forest-900 font-bold text-xs flex items-center justify-center shrink-0">
+                      {initials}
+                    </div>
+                  )}
                   <div class="min-w-0">
                     <div class="text-sm font-bold text-slate-900">
                       {p.en_name} <span class="text-xs font-normal text-slate-400">#{p.sort_order}</span>
@@ -1112,7 +1149,7 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
               </div>
               <details class="text-xs">
                 <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">✎ Edit Profile</summary>
-                <form method="post" action={`/admin/faculty/${p.id}/edit`} class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+                <form method="post" action={`/admin/faculty/${p.id}/edit`} enctype="multipart/form-data" class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
                   <input type="hidden" name="csrf_token" value={session.csrfToken} />
                   <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
                     <select name="category" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
@@ -1140,8 +1177,20 @@ adminExtendedRoutes.get('/faculty', requirePermission('faculty:manage'), async (
                     <input name="en_desig" required value={p.en_desig || ''} placeholder="English Designation *" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
                     <input name="kn_desig" value={p.kn_desig || ''} placeholder="Kannada Designation" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
                   </div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2 items-center">
+                    <input name="bio" value={p.bio || ''} placeholder="Short note / years of service" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="text-[11px] font-semibold text-slate-600">Profile Photo:</label>
+                      <input name="photo_file" type="file" accept="image/jpeg,image/png,image/webp" class="flex-1 min-w-[160px] border border-slate-200 rounded-lg px-2 py-1 text-[11px] bg-white" />
+                      {p.photo_key && (
+                        <label class="inline-flex items-center gap-1 text-[11px] text-red-700 cursor-pointer">
+                          <input type="checkbox" name="remove_photo" value="1" />
+                          <span>Remove photo</span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
                   <div class="flex flex-wrap items-center gap-2">
-                    <input name="bio" value={p.bio || ''} placeholder="Short note / years of service" class="flex-1 min-w-[200px] border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs" />
                     <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
                       Save Changes
                     </button>
@@ -1174,8 +1223,9 @@ adminExtendedRoutes.post('/faculty', requirePermission('faculty:manage'), async 
   const sortOrder = Number(form.sort_order ?? 50) || 50;
 
   const deptId = String(form.department_id ?? '').trim();
+  const photoMediaId = await saveStaffProfilePhoto(c.env, id, enName || 'Staff Member', form.photo_file);
   const stmts = [
-    c.env.DB.prepare('INSERT INTO people (id, category, sort_order, is_active) VALUES (?, ?, ?, 1)').bind(id, cat, sortOrder),
+    c.env.DB.prepare('INSERT INTO people (id, category, photo_media_id, sort_order, is_active) VALUES (?, ?, ?, ?, 1)').bind(id, cat, photoMediaId, sortOrder),
     c.env.DB.prepare('INSERT INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, 'en', enName, enDesig, qual, bio, 'original'),
     c.env.DB.prepare('INSERT INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -1204,9 +1254,33 @@ adminExtendedRoutes.post('/faculty/:id/edit', requirePermission('faculty:manage'
   const bio = String(form.bio ?? '').trim();
   const sortOrder = Number(form.sort_order ?? 50) || 50;
   const deptId = String(form.department_id ?? '').trim();
+  const removePhoto = String(form.remove_photo ?? '') === '1';
+  const uploadedPhotoId = await saveStaffProfilePhoto(c.env, id, enName, form.photo_file);
+
+  if (uploadedPhotoId || removePhoto) {
+    try {
+      const oldRow = await c.env.DB.prepare(
+        `SELECT p.photo_media_id, m.legacy_r2_key FROM people p LEFT JOIN media m ON m.id = p.photo_media_id WHERE p.id = ?`,
+      )
+        .bind(id)
+        .first<{ photo_media_id: string | null; legacy_r2_key: string | null }>();
+      if (oldRow?.legacy_r2_key && oldRow.legacy_r2_key.startsWith('faculty/') && c.env.MEDIA_BUCKET) {
+        await c.env.MEDIA_BUCKET.delete(oldRow.legacy_r2_key);
+      }
+      if (oldRow?.photo_media_id && oldRow.photo_media_id.startsWith('med_fac_')) {
+        await c.env.DB.prepare('DELETE FROM media WHERE id = ?').bind(oldRow.photo_media_id).run();
+      }
+    } catch {
+      // Non-fatal cleanup
+    }
+  }
 
   const stmts = [
-    c.env.DB.prepare('UPDATE people SET category = ?, sort_order = ? WHERE id = ?').bind(cat, sortOrder, id),
+    uploadedPhotoId
+      ? c.env.DB.prepare('UPDATE people SET category = ?, sort_order = ?, photo_media_id = ? WHERE id = ?').bind(cat, sortOrder, uploadedPhotoId, id)
+      : removePhoto
+        ? c.env.DB.prepare('UPDATE people SET category = ?, sort_order = ?, photo_media_id = NULL WHERE id = ?').bind(cat, sortOrder, id)
+        : c.env.DB.prepare('UPDATE people SET category = ?, sort_order = ? WHERE id = ?').bind(cat, sortOrder, id),
     c.env.DB.prepare('INSERT OR REPLACE INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, 'en', enName, enDesig, qual, bio, 'original'),
     c.env.DB.prepare('INSERT OR REPLACE INTO people_i18n (person_id, lang, full_name, designation, qualification, bio, tr_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -1225,7 +1299,23 @@ adminExtendedRoutes.post('/faculty/:id/delete', requirePermission('faculty:manag
   const session = c.get('session')!;
   const form = await c.req.parseBody();
   if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
-  await c.env.DB.prepare('DELETE FROM people WHERE id = ?').bind(c.req.param('id')).run();
+  const personId = c.req.param('id');
+  try {
+    const oldRow = await c.env.DB.prepare(
+      `SELECT p.photo_media_id, m.legacy_r2_key FROM people p LEFT JOIN media m ON m.id = p.photo_media_id WHERE p.id = ?`,
+    )
+      .bind(personId)
+      .first<{ photo_media_id: string | null; legacy_r2_key: string | null }>();
+    if (oldRow?.legacy_r2_key && oldRow.legacy_r2_key.startsWith('faculty/') && c.env.MEDIA_BUCKET) {
+      await c.env.MEDIA_BUCKET.delete(oldRow.legacy_r2_key);
+    }
+    if (oldRow?.photo_media_id && oldRow.photo_media_id.startsWith('med_fac_')) {
+      await c.env.DB.prepare('DELETE FROM media WHERE id = ?').bind(oldRow.photo_media_id).run();
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+  await c.env.DB.prepare('DELETE FROM people WHERE id = ?').bind(personId).run();
   await bumpContentVersion(c.env.DB);
   return c.redirect('/admin/faculty?msg=Profile+removed', 302);
 });

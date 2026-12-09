@@ -482,6 +482,40 @@
     }
   });
 
+  // 13. Auto-Compress Faculty/Leadership Profile Photos (400x400 @ 0.80 -> ~15-30 KB)
+  document.addEventListener('change', async function (e) {
+    var input = e.target;
+    if (!input || input.tagName !== 'INPUT' || input.type !== 'file' || input.name !== 'photo_file') return;
+    var file = input.files && input.files[0];
+    if (!file || !file.type || file.type.indexOf('image/') !== 0) return;
+    if (input.dataset.compressed === '1') {
+      input.dataset.compressed = '';
+      return;
+    }
+    try {
+      var origKb = Math.max(1, Math.round(file.size / 1024));
+      var blob = await compressImageToBlob(file, 400, 0.8);
+      if (blob && blob.size < file.size && typeof DataTransfer !== 'undefined') {
+        var dt = new DataTransfer();
+        var baseName = file.name.replace(/\.[^.]+$/, '') || 'portrait';
+        dt.items.add(new File([blob], baseName + '.jpg', { type: 'image/jpeg' }));
+        input.dataset.compressed = '1';
+        input.files = dt.files;
+        var newKb = Math.max(1, Math.round(blob.size / 1024));
+        var hint = input.parentElement && input.parentElement.querySelector('[data-photo-compress-hint]');
+        if (!hint && input.parentElement) {
+          hint = document.createElement('span');
+          hint.setAttribute('data-photo-compress-hint', '1');
+          hint.className = 'block text-[10px] font-semibold text-emerald-700 mt-0.5';
+          input.parentElement.appendChild(hint);
+        }
+        if (hint) hint.textContent = 'Compressed: ' + origKb + ' KB → ' + newKb + ' KB';
+      }
+    } catch {
+      // Fall back to original file if browser cannot decode
+    }
+  });
+
   // 12. Unsaved-Changes Warning on Admin Forms
   var isDirty = false;
   document.addEventListener('input', function (e) {
