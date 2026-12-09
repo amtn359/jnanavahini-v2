@@ -53,8 +53,18 @@ function stripHtmlTags(rawText: string): string {
   return rawText.replace(/<[^>]*>/g, '');
 }
 
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
 function renderSearchSnippet(rawSnippet: string) {
-  // Preserve only <mark>...</mark> highlight segments safely as JSX nodes
+  // Preserve only <mark>...</mark> highlight segments safely as JSX nodes & decode entities
   const safe = rawSnippet.replace(/<(?!\/?mark\b)[^>]*>/gi, '');
   const parts = safe.split(/(<mark>[\s\S]*?<\/mark>)/gi);
   return parts.map((part, i) => {
@@ -62,11 +72,11 @@ function renderSearchSnippet(rawSnippet: string) {
     if (m) {
       return (
         <mark key={i} class="bg-saffron-100 text-forest-950 font-semibold px-0.5 rounded">
-          {m[1] ?? ''}
+          {decodeHtmlEntities(m[1] ?? '')}
         </mark>
       );
     }
-    return part;
+    return decodeHtmlEntities(part);
   });
 }
 
@@ -396,6 +406,7 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
         <img
           src="/assets/images/campus_hero.jpg"
           alt="Jnanavahini Campus Koppa"
+          fetchpriority="high"
           class="absolute inset-0 w-full h-full object-cover object-center opacity-75"
         />
         <div class="absolute inset-0 bg-gradient-to-r from-forest-900/95 via-forest-900/75 to-forest-900/20" />
@@ -677,12 +688,12 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
               ))}
             </div>
 
-            {/* Prev / Next Controls */}
+            {/* Prev / Next Controls (positioned upper-middle on phones so captions stay clear) */}
             <button
               type="button"
               data-slide-prev="1"
               aria-label="Previous slide"
-              class="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 backdrop-blur-sm transition-colors cursor-pointer"
+              class="absolute left-3 sm:left-4 top-[36%] sm:top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 backdrop-blur-sm transition-colors cursor-pointer"
             >
               ‹
             </button>
@@ -690,13 +701,13 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
               type="button"
               data-slide-next="1"
               aria-label="Next slide"
-              class="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 backdrop-blur-sm transition-colors cursor-pointer"
+              class="absolute right-3 sm:right-4 top-[36%] sm:top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 backdrop-blur-sm transition-colors cursor-pointer"
             >
               ›
             </button>
 
-            {/* Bottom Dots & Counter Bar */}
-            <div class="bg-forest-950/95 px-5 py-3 flex items-center justify-between gap-4 border-t border-white/10">
+            {/* Bottom Dots, Pause/Play & Counter Bar */}
+            <div class="bg-forest-950/95 px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 border-t border-white/10">
               <div class="flex items-center gap-1.5" role="tablist" aria-label="Slideshow navigation">
                 {showcaseSlides.map((_, idx) => (
                   <button
@@ -708,9 +719,19 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
                   />
                 ))}
               </div>
-              <span data-slide-counter="1" class="text-xs font-mono font-semibold text-forest-200">
-                1 / {showcaseSlides.length}
-              </span>
+              <div class="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  data-slide-toggle="1"
+                  aria-pressed="false"
+                  class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-forest-100 text-[11px] font-semibold cursor-pointer"
+                >
+                  {lang === 'kn' ? '❚❚ ವಿರಾಮ' : '❚❚ Pause'}
+                </button>
+                <span data-slide-counter="1" class="text-xs font-mono font-semibold text-forest-200">
+                  1 / {showcaseSlides.length}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -1575,14 +1596,31 @@ publicRoutes.get('/:lang{(en|kn)}/wings/:slug', async (c) => {
             <h1 class="font-heading text-3xl sm:text-4xl font-bold text-forest-900 mb-3">{title}</h1>
             <p class="text-slate-700 text-base leading-relaxed">{wing?.short_desc ?? ''}</p>
           </div>
-          <div class="flex flex-wrap gap-2.5 shrink-0">
-            <a href={`/${lang}/admissions`} class="bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-xs">
-              {lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ ಅರ್ಜಿ' : 'Apply for Admission'}
+          <div class="flex flex-wrap gap-2 shrink-0">
+            <a
+              href={slug === 'puc' ? 'tel:+919481425791' : 'tel:+918762564754'}
+              class="inline-flex items-center justify-center gap-1.5 min-h-[42px] bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl"
+            >
+              📞 {lang === 'kn' ? 'ಕರೆ ಮಾಡಿ' : 'Call Office'}
+            </a>
+            <a
+              href="https://wa.me/918762564754"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center justify-center gap-1.5 min-h-[42px] bg-emerald-50 hover:bg-emerald-100 text-forest-900 border border-emerald-200 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl"
+            >
+              💬 WhatsApp
+            </a>
+            <a
+              href={`/${lang}/admissions`}
+              class="inline-flex items-center justify-center gap-1.5 min-h-[42px] bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs sm:text-sm px-4 py-2 rounded-xl shadow-xs"
+            >
+              📝 {lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ ಅರ್ಜಿ' : 'Apply'}
             </a>
             <button
               type="button"
               data-ask-jnanamitra={`Tell me detailed syllabus, timings, facilities, and admission info for ${title} at Jnanavahini Koppa.`}
-              class="bg-forest-900 hover:bg-forest-800 text-white font-semibold text-xs sm:text-sm px-4 py-2.5 rounded-xl cursor-pointer"
+              class="inline-flex items-center justify-center gap-1.5 min-h-[42px] bg-forest-900 hover:bg-forest-800 text-white font-semibold text-xs sm:text-sm px-4 py-2 rounded-xl cursor-pointer"
             >
               ✨ {lang === 'kn' ? 'ಜ್ಞಾನಮಿತ್ರ ಕೇಳಿ' : 'Ask JnanaMitra'}
             </button>
@@ -1777,11 +1815,11 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
           <input type="text" name="website_hp" tabindex={-1} autocomplete="off" class="hidden" aria-hidden="true" />
           <div>
             <label class="block text-sm font-medium mb-1" for="student_name">Student Name</label>
-            <input id="student_name" name="student_name" required class="w-full border rounded px-3 py-2" />
+            <input id="student_name" name="student_name" autocomplete="name" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
           </div>
           <div>
             <label class="block text-sm font-medium mb-1" for="parent_name">Parent / Guardian Name</label>
-            <input id="parent_name" name="parent_name" required class="w-full border rounded px-3 py-2" />
+            <input id="parent_name" name="parent_name" autocomplete="name" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
           </div>
           <div class="grid md:grid-cols-2 gap-4">
             <div>
@@ -1791,16 +1829,20 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
                 name="phone"
                 type="tel"
                 inputmode="tel"
-                pattern="^(\+91[\-\s]?)?[6-9]\d{9}$"
-                title="Enter a valid 10-digit Indian mobile number (e.g. +91 98765 43210)"
-                placeholder="+91 98765 43210"
+                autocomplete="tel-national"
+                pattern="^(\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}$"
+                title="Enter a valid 10-digit Indian mobile number (e.g. 98765 43210 or +91 98765 43210)"
+                placeholder="98765 43210"
                 required
-                class="w-full border rounded px-3 py-2"
+                class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm"
               />
+              <p class="text-[11px] text-slate-500 mt-1">
+                {lang === 'kn' ? '10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ (ಉದಾ: 98765 43210)' : '10-digit Indian mobile (spaces or +91 accepted)'}
+              </p>
             </div>
             <div>
               <label class="block text-sm font-medium mb-1" for="village">Village / Town</label>
-              <input id="village" name="village" required class="w-full border rounded px-3 py-2" />
+              <input id="village" name="village" autocomplete="address-level2" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
             </div>
           </div>
           <div class="grid md:grid-cols-3 gap-4">
@@ -1833,7 +1875,7 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
           <div class="grid md:grid-cols-2 gap-4">
             <div>
               <label class="block text-sm font-medium mb-1" for="adm_email">{lang === 'kn' ? 'ಇಮೇಲ್ (ಐಚ್ಛಿಕ)' : 'Email (Optional)'}</label>
-              <input id="adm_email" name="email" type="email" class="w-full border rounded px-3 py-2" />
+              <input id="adm_email" name="email" type="email" autocomplete="email" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
             </div>
             <div>
               <label class="block text-sm font-medium mb-1" for="adm_source">{lang === 'kn' ? 'ನಮ್ಮ ಬಗ್ಗೆ ಹೇಗೆ ತಿಳಿಯಿತು?' : 'How did you hear about us?'}</label>
@@ -1846,8 +1888,8 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
               </select>
             </div>
           </div>
-          <label class="flex items-start gap-2 text-sm">
-            <input type="checkbox" name="guardian_consent" value="1" required class="mt-1" />
+          <label class="flex items-start gap-2.5 text-sm cursor-pointer">
+            <input type="checkbox" name="guardian_consent" value="1" required class="mt-0.5 w-5 h-5 shrink-0 accent-forest-900" />
             <span>
               {lang === 'kn'
                 ? 'ನಾನು ಪೋಷಕ/ಪಾಲಕನಾಗಿದ್ದು, ಈ ಪ್ರವೇಶಾತಿ ವಿಚಾರಣೆಯ ಕುರಿತು ಜ್ಞಾನವಾಹಿನಿ ಸಂಸ್ಥೆ ಸಂಪರ್ಕಿಸಲು ಸಮ್ಮತಿಸುತ್ತೇನೆ.'
@@ -2027,19 +2069,19 @@ publicRoutes.get('/:lang{(en|kn)}/alumni', async (c) => {
             <div class="grid md:grid-cols-2 gap-4">
               <div>
                 <label class="block text-sm font-medium mb-1" for="full_name">Full Name</label>
-                <input id="full_name" name="full_name" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="full_name" name="full_name" autocomplete="name" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="father_name">Father's Name</label>
-                <input id="father_name" name="father_name" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="father_name" name="father_name" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="batch_year">Batch (Year Passed Out)</label>
-                <input id="batch_year" name="batch_year" required placeholder="e.g. 2016" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="batch_year" name="batch_year" inputmode="numeric" required placeholder="e.g. 2016" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="wing_studied">Wing Studied</label>
-                <select id="wing_studied" name="wing_studied" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+                <select id="wing_studied" name="wing_studied" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm bg-white">
                   <option value="primary">{t(lang, 'wing.primary')}</option>
                   <option value="highschool">{t(lang, 'wing.highschool')}</option>
                   <option value="puc">{t(lang, 'wing.puc')}</option>
@@ -2047,35 +2089,35 @@ publicRoutes.get('/:lang{(en|kn)}/alumni', async (c) => {
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="education">Education</label>
-                <input id="education" name="education" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="education" name="education" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="occupation">Current Occupation</label>
-                <input id="occupation" name="occupation" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="occupation" name="occupation" autocomplete="organization-title" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="organization">Organization</label>
-                <input id="organization" name="organization" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="organization" name="organization" autocomplete="organization" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="city">City</label>
-                <input id="city" name="city" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="city" name="city" autocomplete="address-level2" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="phone">Phone</label>
-                <input id="phone" name="phone" type="tel" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national" pattern="^(\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}$" placeholder="98765 43210" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1" for="email">Email</label>
-                <input id="email" name="email" type="email" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+                <input id="email" name="email" type="email" autocomplete="email" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
               </div>
             </div>
-            <label class="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="whatsapp_opt_in" value="1" />
+            <label class="flex items-center gap-2.5 text-sm cursor-pointer">
+              <input type="checkbox" name="whatsapp_opt_in" value="1" class="w-5 h-5 shrink-0 accent-forest-900" />
               <span>Receive Silver Jubilee &amp; alumni updates on WhatsApp</span>
             </label>
-            <label class="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="privacy_consent" value="1" required />
+            <label class="flex items-center gap-2.5 text-sm cursor-pointer">
+              <input type="checkbox" name="privacy_consent" value="1" required class="w-5 h-5 shrink-0 accent-forest-900" />
               <span>I agree to the Jnanavahini Alumni Privacy Policy.</span>
             </label>
             <button type="submit" class="bg-forest-900 hover:bg-forest-800 text-white font-semibold px-6 py-2.5 rounded-xl cursor-pointer">
@@ -2207,7 +2249,7 @@ publicRoutes.get('/:lang{(en|kn)}/donate', async (c) => {
                 <dt class="text-xs text-slate-500">{lang === 'kn' ? 'ಉಳಿತಾಯ ಖಾತೆ ಸಂಖ್ಯೆ' : 'SB Account Number'}</dt>
                 <dd class="mt-0.5 flex items-center gap-2 flex-wrap">
                   <span class="font-mono font-bold text-forest-900">4102500101084001</span>
-                  <button type="button" data-copy-text="4102500101084001" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 cursor-pointer">
+                  <button type="button" data-copy-text="4102500101084001" class="min-h-[40px] text-xs font-bold px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 cursor-pointer">
                     {lang === 'kn' ? 'ನಕಲಿಸಿ' : 'Copy'}
                   </button>
                 </dd>
@@ -2216,9 +2258,24 @@ publicRoutes.get('/:lang{(en|kn)}/donate', async (c) => {
                 <dt class="text-xs text-slate-500">IFSC Code</dt>
                 <dd class="mt-0.5 flex items-center gap-2 flex-wrap">
                   <span class="font-mono font-bold text-forest-900">KARB0000410</span>
-                  <button type="button" data-copy-text="KARB0000410" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 cursor-pointer">
+                  <button type="button" data-copy-text="KARB0000410" class="min-h-[40px] text-xs font-bold px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 cursor-pointer">
                     {lang === 'kn' ? 'ನಕಲಿಸಿ' : 'Copy'}
                   </button>
+                </dd>
+              </div>
+              <div class="sm:col-span-2 pt-2 border-t border-slate-100">
+                <dt class="text-xs text-slate-500">{lang === 'kn' ? 'ಅಧಿಕೃತ UPI ಐಡಿ' : 'Official UPI ID'}</dt>
+                <dd class="mt-1 flex items-center gap-2 flex-wrap">
+                  <span class="font-mono font-bold text-forest-900 break-all">sevavahinitrust@kbl</span>
+                  <button type="button" data-copy-text="sevavahinitrust@kbl" class="min-h-[40px] text-xs font-bold px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 cursor-pointer">
+                    {lang === 'kn' ? 'UPI ನಕಲಿಸಿ' : 'Copy UPI'}
+                  </button>
+                  <a
+                    href="upi://pay?pa=sevavahinitrust@kbl&pn=Seva%20Vahini%20Trust%20Koppa&cu=INR&tn=80G%20Donation%20Seva%20Vahini%20Trust"
+                    class="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-bold shadow-xs"
+                  >
+                    ⚡ {lang === 'kn' ? 'UPI ಆ್ಯಪ್‌ನಲ್ಲಿ ಪಾವತಿಸಿ' : 'Pay via UPI App'}
+                  </a>
                 </dd>
               </div>
             </dl>
@@ -2242,7 +2299,7 @@ publicRoutes.get('/:lang{(en|kn)}/donate', async (c) => {
                 <dt class="text-xs text-slate-500">{lang === 'kn' ? 'ಉಳಿತಾಯ ಖಾತೆ ಸಂಖ್ಯೆ' : 'SB Account Number'}</dt>
                 <dd class="mt-0.5 flex items-center gap-2 flex-wrap">
                   <span class="font-mono font-bold text-forest-900">8399328620</span>
-                  <button type="button" data-copy-text="8399328620" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-saffron-50 hover:bg-saffron-100 text-forest-900 border border-saffron-400/40 cursor-pointer">
+                  <button type="button" data-copy-text="8399328620" class="min-h-[40px] text-xs font-bold px-3 py-1.5 rounded-lg bg-saffron-50 hover:bg-saffron-100 text-forest-900 border border-saffron-400/40 cursor-pointer">
                     {lang === 'kn' ? 'ನಕಲಿಸಿ' : 'Copy'}
                   </button>
                 </dd>
@@ -2251,9 +2308,24 @@ publicRoutes.get('/:lang{(en|kn)}/donate', async (c) => {
                 <dt class="text-xs text-slate-500">IFSC Code</dt>
                 <dd class="mt-0.5 flex items-center gap-2 flex-wrap">
                   <span class="font-mono font-bold text-forest-900">IDIB000K047</span>
-                  <button type="button" data-copy-text="IDIB000K047" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-saffron-50 hover:bg-saffron-100 text-forest-900 border border-saffron-400/40 cursor-pointer">
+                  <button type="button" data-copy-text="IDIB000K047" class="min-h-[40px] text-xs font-bold px-3 py-1.5 rounded-lg bg-saffron-50 hover:bg-saffron-100 text-forest-900 border border-saffron-400/40 cursor-pointer">
                     {lang === 'kn' ? 'ನಕಲಿಸಿ' : 'Copy'}
                   </button>
+                </dd>
+              </div>
+              <div class="sm:col-span-2 pt-2 border-t border-slate-100">
+                <dt class="text-xs text-slate-500">{lang === 'kn' ? 'ರಜತ ಮಹೋತ್ಸವ UPI ಐಡಿ' : 'Silver Jubilee UPI ID'}</dt>
+                <dd class="mt-1 flex items-center gap-2 flex-wrap">
+                  <span class="font-mono font-bold text-forest-900 break-all">rajathamahotsavasaithi@indianbk</span>
+                  <button type="button" data-copy-text="rajathamahotsavasaithi@indianbk" class="min-h-[40px] text-xs font-bold px-3 py-1.5 rounded-lg bg-saffron-50 hover:bg-saffron-100 text-forest-900 border border-saffron-400/40 cursor-pointer">
+                    {lang === 'kn' ? 'UPI ನಕಲಿಸಿ' : 'Copy UPI'}
+                  </button>
+                  <a
+                    href="upi://pay?pa=rajathamahotsavasaithi@indianbk&pn=Rajatha%20Mahotsava%20Samithi&cu=INR&tn=Rajatha%20Bhavana%20Silver%20Jubilee"
+                    class="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-forest-950 text-xs font-bold shadow-xs"
+                  >
+                    ⚡ {lang === 'kn' ? 'UPI ಆ್ಯಪ್‌ನಲ್ಲಿ ಪಾವತಿಸಿ' : 'Pay via UPI App'}
+                  </a>
                 </dd>
               </div>
             </dl>
@@ -2416,12 +2488,22 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
                         </p>
                         <p class="text-sm text-slate-700 mt-2">{ev.description}</p>
                       </div>
-                      <a
-                        href={`/${lang}/calendar.ics?id=${encodeURIComponent(ev.id ?? '')}`}
-                        class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-forest-900 text-xs font-bold transition-colors"
-                      >
-                        📅 {lang === 'kn' ? 'ಕ್ಯಾಲೆಂಡರ್‌ಗೆ ಸೇರಿಸಿ' : 'Add to Calendar'}
-                      </a>
+                      <div class="shrink-0 flex flex-wrap gap-2">
+                        <a
+                          href={`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(ev.title ?? '')}&dates=${formatIcsLocal(ev.starts_at)}/${ev.ends_at ? formatIcsLocal(ev.ends_at, 12) : addTwoHoursIcs(ev.starts_at)}&details=${encodeURIComponent(ev.description ?? '')}&location=${encodeURIComponent(ev.location ?? 'Jnanavahini Campus, Koppa')}&ctz=Asia/Kolkata`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-bold transition-colors"
+                        >
+                          📅 {lang === 'kn' ? 'Google ಕ್ಯಾಲೆಂಡರ್' : 'Google Calendar'}
+                        </a>
+                        <a
+                          href={`/${lang}/calendar.ics?id=${encodeURIComponent(ev.id ?? '')}`}
+                          class="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-forest-900 text-xs font-bold transition-colors"
+                        >
+                          ⬇ .ics
+                        </a>
+                      </div>
                     </article>
                   ))}
                 </div>
@@ -2622,9 +2704,15 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
               </p>
             </div>
             <div class="flex flex-wrap gap-2">
-              <span class="px-3 py-1 rounded-full bg-forest-50 text-forest-900 text-xs font-semibold border border-forest-200">9:30 AM Morning Assembly</span>
-              <span class="px-3 py-1 rounded-full bg-saffron-50 text-saffron-700 text-xs font-semibold border border-saffron-100">Free Sharada Prasada</span>
-              <span class="px-3 py-1 rounded-full bg-emerald-50 text-forest-800 text-xs font-semibold border border-emerald-200">Weekly Prathibha Pradarshini</span>
+              <a
+                href="#gallery"
+                class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-forest-900 hover:bg-forest-800 text-saffron-400 text-xs font-bold shadow-xs transition-colors"
+              >
+                {lang === 'kn' ? 'ಫೋಟೋ ಗ್ಯಾಲರಿಗೆ ಹೋಗಿ ↓' : 'Jump to Photo Gallery ↓'}
+              </a>
+              <span class="px-3 py-1.5 rounded-full bg-forest-50 text-forest-900 text-xs font-semibold border border-forest-200">9:30 AM Morning Assembly</span>
+              <span class="px-3 py-1.5 rounded-full bg-saffron-50 text-saffron-700 text-xs font-semibold border border-saffron-100">Free Sharada Prasada</span>
+              <span class="px-3 py-1.5 rounded-full bg-emerald-50 text-forest-800 text-xs font-semibold border border-emerald-200">Weekly Prathibha Pradarshini</span>
             </div>
           </div>
           <div class="bg-forest-900 text-white rounded-3xl p-6 sm:p-7 shadow-sm flex flex-col justify-between gap-4">
@@ -2704,7 +2792,7 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
         </section>
 
         {media.length > 0 ? (
-          <section class="space-y-4">
+          <section id="gallery" class="space-y-4 scroll-mt-20">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <h2 class="font-heading text-2xl font-bold text-forest-900">
                 {lang === 'kn' ? 'ಕ್ಯಾಂಪಸ್ ಫೋಟೋ ಮತ್ತು ವೀಡಿಯೊ ಗ್ಯಾಲರಿ' : 'Campus Photo & Video Gallery'}
@@ -2842,6 +2930,35 @@ publicRoutes.get('/:lang{(en|kn)}/contact', (c) => {
       </section>
 
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+        {/* Mobile-First 3-Tap Quick Action Tiles (Call · WhatsApp · Directions) */}
+        <div class="grid grid-cols-3 gap-2.5 sm:gap-4">
+          <a
+            href="tel:+918762564754"
+            class="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 min-h-[60px] p-3 rounded-2xl bg-forest-900 hover:bg-forest-800 text-white font-bold text-xs sm:text-sm shadow-sm text-center"
+          >
+            <span class="text-base">📞</span>
+            <span>{lang === 'kn' ? 'ಕರೆ ಮಾಡಿ' : 'Call Office'}</span>
+          </a>
+          <a
+            href="https://wa.me/918762564754"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 min-h-[60px] p-3 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-forest-900 border border-emerald-200 font-bold text-xs sm:text-sm shadow-xs text-center"
+          >
+            <span class="text-base">💬</span>
+            <span>WhatsApp</span>
+          </a>
+          <a
+            href={GMAPS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 min-h-[60px] p-3 rounded-2xl bg-saffron-50 hover:bg-saffron-100 text-forest-900 border border-saffron-400/40 font-bold text-xs sm:text-sm shadow-xs text-center"
+          >
+            <span class="text-base">🗺</span>
+            <span>{lang === 'kn' ? 'ಮಾರ್ಗದರ್ಶನ' : 'Directions'}</span>
+          </a>
+        </div>
+
         {/* Address + Interactive Google Map matching v1 */}
         <div class="grid lg:grid-cols-12 gap-8 items-start">
           <div class="lg:col-span-5 space-y-5">
@@ -2987,25 +3104,25 @@ publicRoutes.get('/:lang{(en|kn)}/contact', (c) => {
               <label for="contact_name" class="block text-xs font-bold text-slate-700 mb-1">
                 {lang === 'kn' ? 'ನಿಮ್ಮ ಹೆಸರು *' : 'Your Name *'}
               </label>
-              <input id="contact_name" name="name" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white" />
+              <input id="contact_name" name="name" autocomplete="name" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm bg-white" />
             </div>
             <div>
               <label for="contact_phone" class="block text-xs font-bold text-slate-700 mb-1">
                 {lang === 'kn' ? 'ಮೊಬೈಲ್ ಸಂಖ್ಯೆ *' : 'Phone Number *'}
               </label>
-              <input id="contact_phone" name="phone" type="tel" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white" />
+              <input id="contact_phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national" pattern="^(\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}$" placeholder="98765 43210" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm bg-white" />
             </div>
             <div>
               <label for="contact_email" class="block text-xs font-bold text-slate-700 mb-1">
                 {lang === 'kn' ? 'ಇಮೇಲ್ (ಐಚ್ಛಿಕ)' : 'Email (Optional)'}
               </label>
-              <input id="contact_email" name="email" type="email" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white" />
+              <input id="contact_email" name="email" type="email" autocomplete="email" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm bg-white" />
             </div>
             <div>
               <label for="contact_topic" class="block text-xs font-bold text-slate-700 mb-1">
                 {lang === 'kn' ? 'ವಿಷಯ' : 'Topic'}
               </label>
-              <select id="contact_topic" name="topic" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white">
+              <select id="contact_topic" name="topic" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm bg-white">
                 <option value="general" selected={topic === 'general'}>{lang === 'kn' ? 'ಸಾಮಾನ್ಯ ವಿಚಾರಣೆ' : 'General Enquiry'}</option>
                 <option value="photo-removal" selected={topic === 'photo-removal'}>{lang === 'kn' ? 'ಫೋಟೋ / ಮಾಹಿತಿ ತೆಗೆದುಹಾಕುವ ವಿನಂತಿ (DPDP)' : 'Photo / Data Removal Request (DPDP)'}</option>
                 <option value="csr-80g" selected={topic === 'csr-80g'}>{lang === 'kn' ? '80G ರಶೀದಿ / CSR ಪಾಲುದಾರಿಕೆ' : '80G Tax Receipt / CSR Partnership'}</option>
@@ -3024,7 +3141,7 @@ publicRoutes.get('/:lang{(en|kn)}/contact', (c) => {
                 placeholder={topic === 'photo-removal'
                   ? lang === 'kn' ? 'ದಯವಿಟ್ಟು ಫೋಟೋ ಇರುವ ಪುಟ/ವಿವರ ಮತ್ತು ನಿಮ್ಮ ಸಂಬಂಧವನ್ನು ತಿಳಿಸಿ...' : 'Please describe the page/photo to remove and your relation to the student...'
                   : lang === 'kn' ? 'ನಿಮ್ಮ ಸಂದೇಶವನ್ನು ಇಲ್ಲಿ ಬರೆಯಿರಿ...' : 'Write your message here...'}
-                class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white"
+                class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm bg-white"
               />
             </div>
             <div class="sm:col-span-2">
@@ -3047,7 +3164,7 @@ publicRoutes.get('/:lang{(en|kn)}/search', async (c) => {
     <PublicLayout nonce={c.get('cspNonce') ?? ''} meta={{ lang, title: t(lang, 'nav.search'), description: t(lang, 'nav.search'), pathWithoutLang: '/search', siteUrl: getSiteUrl(c.env) }}>
       <h1 class="font-heading text-3xl font-bold text-forest-900 mb-4">{t(lang, 'nav.search')}</h1>
       <form method="get" action={`/${lang}/search`} class="flex gap-2 mb-6 max-w-xl">
-        <input type="search" name="q" value={q} placeholder={t(lang, 'search.placeholder')} class="flex-1 border rounded px-3 py-2 bg-white" />
+        <input type="search" name="q" enterkeyhint="search" value={q} placeholder={t(lang, 'search.placeholder')} class="flex-1 border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm bg-white" />
         <button type="submit" class="bg-forest-900 text-white px-5 py-2 rounded font-semibold">{t(lang, 'search.button')}</button>
       </form>
       {q && hits.length === 0 ? (

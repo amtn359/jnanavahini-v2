@@ -5,15 +5,15 @@
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   const SPARK_SVG =
-    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>';
+    '<svg class="w-5 h-5 sm:w-4 sm:h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>';
   const SEND_SVG =
-    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
+    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
   const RESET_SVG =
-    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
   const CLOSE_SVG =
-    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+    '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
   const MIC_SVG =
-    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
+    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
 
   const WELCOME_TEXT =
     lang === 'kn'
@@ -35,26 +35,44 @@
           'Silver Jubilee & bank details?',
         ];
 
-  // Floating Pill Button matching v1
+  // Compact 56x56 round FAB on mobile (< sm), labeled pill on sm+
   const btn = document.createElement('button');
+  btn.id = 'jnanamitra-fab';
   btn.type = 'button';
   btn.setAttribute('aria-label', lang === 'kn' ? 'ಜ್ಞಾನಮಿತ್ರ ಕೇಳಿ' : 'Ask JnanaMitra');
+  btn.setAttribute('aria-expanded', 'false');
   btn.className =
-    'fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-50 inline-flex items-center gap-2.5 bg-forest-900 hover:bg-forest-800 text-white pl-2.5 pr-4 py-2 rounded-full shadow-xl border border-saffron-400/50 font-semibold text-sm transition-all cursor-pointer';
+    'fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-40 inline-flex items-center justify-center sm:gap-2.5 w-14 h-14 sm:w-auto sm:h-auto bg-forest-900 hover:bg-forest-800 text-white sm:pl-2.5 sm:pr-4 sm:py-2 rounded-full shadow-xl border-2 border-saffron-400/60 font-semibold text-sm transition-all cursor-pointer';
   btn.innerHTML =
-    '<span class="w-7 h-7 rounded-full bg-saffron-500 text-forest-950 flex items-center justify-center shrink-0">' +
+    '<span class="w-9 h-9 sm:w-7 sm:h-7 rounded-full bg-saffron-500 text-forest-950 flex items-center justify-center shrink-0">' +
     SPARK_SVG +
-    '</span><span>' +
+    '</span><span class="hidden sm:inline">' +
     (lang === 'kn' ? 'ಜ್ಞಾನಮಿತ್ರ ಕೇಳಿ' : 'Ask JnanaMitra') +
     '</span>';
   root.appendChild(btn);
 
   let panel = null;
+  let sendQueryFn = null;
+  let inputEl = null;
+  let overlayCount = 0;
+
+  function syncFabVisibility() {
+    const chatOpen = panel && !panel.classList.contains('hidden');
+    btn.classList.toggle('hidden', Boolean(chatOpen || overlayCount > 0));
+    btn.setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
+  }
+
+  window.addEventListener('ui:overlay', function (ev) {
+    const open = Boolean(ev && ev.detail && ev.detail.open);
+    overlayCount = Math.max(0, overlayCount + (open ? 1 : -1));
+    syncFabVisibility();
+  });
 
   function renderWelcome(logEl, chipsEl, onChipClick) {
     logEl.innerHTML = '';
     const welcome = document.createElement('div');
-    welcome.className = 'bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3.5 text-[13px] text-slate-700 leading-relaxed shadow-xs';
+    welcome.className =
+      'bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3.5 text-sm text-slate-700 leading-relaxed shadow-xs';
     welcome.textContent = WELCOME_TEXT;
     logEl.appendChild(welcome);
 
@@ -64,31 +82,28 @@
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className =
-        'text-xs font-medium bg-white hover:bg-forest-50 text-forest-900 border border-forest-200 hover:border-forest-600 px-3 py-1.5 rounded-full transition-colors cursor-pointer text-left';
+        'text-xs font-medium bg-white hover:bg-forest-50 text-forest-900 border border-forest-200 hover:border-forest-600 px-3 py-2 rounded-full transition-colors cursor-pointer text-left';
       chip.textContent = chipText;
       chip.addEventListener('click', () => onChipClick(chipText));
       chipsEl.appendChild(chip);
     });
   }
 
-  btn.addEventListener('click', () => {
-    if (panel) {
-      panel.classList.toggle('hidden');
-      const inp = panel.querySelector('#jm-in');
-      if (inp && !panel.classList.contains('hidden')) inp.focus();
-      return;
-    }
+  function ensurePanel() {
+    if (panel) return;
 
     panel = document.createElement('section');
+    panel.id = 'jnanamitra-panel';
+    panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', 'JnanaMitra AI Assistant');
+    // Full-screen sheet on mobile/tablet (< lg), floating card on desktop (lg+)
     panel.className =
-      'fixed bottom-36 lg:bottom-20 right-4 lg:right-5 w-[360px] max-w-[92vw] bg-cream border border-slate-200 rounded-2xl shadow-2xl z-50 flex flex-col overflow-hidden';
+      'fixed inset-0 h-[100dvh] lg:inset-auto lg:bottom-20 lg:right-5 lg:w-[360px] lg:max-w-[92vw] lg:h-auto bg-cream lg:border lg:border-slate-200 lg:rounded-2xl shadow-2xl z-50 flex flex-col overflow-hidden';
 
     panel.innerHTML =
-      // Branded Forest-Green Header
-      '<div class="bg-forest-900 text-white px-4 py-3 flex items-center justify-between gap-2">' +
+      '<div class="bg-forest-900 text-white px-4 py-3 flex items-center justify-between gap-2 shrink-0">' +
       '<div class="flex items-center gap-2.5 min-w-0">' +
-      '<div class="w-8 h-8 rounded-full bg-saffron-500 text-forest-950 flex items-center justify-center shrink-0">' +
+      '<div class="w-9 h-9 rounded-full bg-saffron-500 text-forest-950 flex items-center justify-center shrink-0">' +
       SPARK_SVG +
       '</div>' +
       '<div class="min-w-0">' +
@@ -96,30 +111,28 @@
       '<div class="text-[11px] text-forest-200/90 truncate">Jnanavahini Campus Assistant • EN &amp; ಕನ್ನಡ</div>' +
       '</div></div>' +
       '<div class="flex items-center gap-1 shrink-0">' +
-      '<button type="button" id="jm-reset" title="Reset chat" class="p-1.5 rounded-lg text-forest-200 hover:text-white hover:bg-forest-800 transition-colors cursor-pointer">' +
+      '<button type="button" id="jm-reset" aria-label="Reset chat" title="Reset chat" class="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-forest-200 hover:text-white hover:bg-forest-800 transition-colors cursor-pointer">' +
       RESET_SVG +
       '</button>' +
-      '<button type="button" id="jm-close" title="Close" class="p-1.5 rounded-lg text-forest-200 hover:text-white hover:bg-forest-800 transition-colors cursor-pointer">' +
+      '<button type="button" id="jm-close" aria-label="Close chat" title="Close" class="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-forest-200 hover:text-white hover:bg-forest-800 transition-colors cursor-pointer">' +
       CLOSE_SVG +
       '</button>' +
       '</div></div>' +
-      // Messages + Quick Chips area
-      '<div id="jm-scroll" class="h-80 overflow-y-auto p-3.5 space-y-3">' +
+      '<div id="jm-scroll" class="flex-1 lg:flex-none lg:h-80 overflow-y-auto p-3.5 space-y-3">' +
       '<div id="jm-log" class="space-y-2.5"></div>' +
       '<div id="jm-chips" class="flex flex-wrap gap-1.5 pt-1"></div>' +
       '</div>' +
-      // Input Bar + WhatsApp link
-      '<div class="bg-white border-t border-slate-200 p-3 space-y-2">' +
+      '<div class="bg-white border-t border-slate-200 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:pb-3 space-y-2 shrink-0">' +
       '<form id="jm-form" class="flex items-center gap-1.5">' +
-      '<input id="jm-in" class="flex-1 bg-cream border border-forest-200 focus:border-forest-700 focus:outline-none rounded-xl px-3 py-2 text-xs sm:text-sm text-slate-900" placeholder="' +
+      '<input id="jm-in" type="text" enterkeyhint="send" autocomplete="off" class="flex-1 min-h-[44px] bg-cream border border-forest-200 focus:border-forest-700 focus:outline-none rounded-xl px-3.5 py-2 text-base lg:text-sm text-slate-900" placeholder="' +
       (lang === 'kn' ? 'ಕನ್ನಡ ಅಥವಾ English ನಲ್ಲಿ ಕೇಳಿ...' : 'Ask in English or ಕನ್ನಡ...') +
       '" required />' +
       (SpeechRec
-        ? '<button type="button" id="jm-mic" title="Voice Input" class="p-2 rounded-xl border border-slate-200 text-forest-800 hover:bg-forest-50 transition-colors cursor-pointer">' +
+        ? '<button type="button" id="jm-mic" aria-label="Voice input" title="Voice Input" class="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 text-forest-800 hover:bg-forest-50 transition-colors cursor-pointer shrink-0">' +
           MIC_SVG +
           '</button>'
         : '') +
-      '<button type="submit" title="Send" class="p-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white transition-colors cursor-pointer">' +
+      '<button type="submit" aria-label="Send message" title="Send" class="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl bg-forest-900 hover:bg-forest-800 text-white transition-colors cursor-pointer shrink-0">' +
       SEND_SVG +
       '</button>' +
       '</form>' +
@@ -136,7 +149,7 @@
     const log = panel.querySelector('#jm-log');
     const chips = panel.querySelector('#jm-chips');
     const form = panel.querySelector('#jm-form');
-    const input = panel.querySelector('#jm-in');
+    inputEl = panel.querySelector('#jm-in');
     const mic = panel.querySelector('#jm-mic');
     const resetBtn = panel.querySelector('#jm-reset');
     const closeBtn = panel.querySelector('#jm-close');
@@ -146,7 +159,7 @@
       chips.classList.add('hidden');
 
       const u = document.createElement('div');
-      u.className = 'ml-8 bg-forest-900 text-white px-3.5 py-2 rounded-2xl rounded-tr-sm text-[13px] leading-relaxed';
+      u.className = 'ml-8 bg-forest-900 text-white px-3.5 py-2 rounded-2xl rounded-tr-sm text-sm leading-relaxed';
       u.textContent = q;
       log.appendChild(u);
 
@@ -166,7 +179,8 @@
         typing.remove();
 
         const aWrap = document.createElement('div');
-        aWrap.className = 'mr-6 bg-white border border-slate-200 px-3.5 py-2.5 rounded-2xl rounded-tl-sm text-[13px] text-slate-800 leading-relaxed shadow-xs space-y-2';
+        aWrap.className =
+          'mr-6 bg-white border border-slate-200 px-3.5 py-2.5 rounded-2xl rounded-tl-sm text-sm text-slate-800 leading-relaxed shadow-xs space-y-2';
         const p = document.createElement('p');
         p.className = 'whitespace-pre-line';
         p.textContent = data.answer || (lang === 'kn' ? 'ಕ್ಷಮಿಸಿ, ಉತ್ತರ ಲಭ್ಯವಿಲ್ಲ.' : 'Sorry, no response received.');
@@ -184,7 +198,7 @@
               a.rel = 'noopener noreferrer';
             }
             a.className =
-              'inline-flex items-center text-[11px] font-semibold bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 px-2.5 py-1 rounded-full transition-colors';
+              'inline-flex items-center text-xs font-semibold bg-forest-50 hover:bg-forest-100 text-forest-900 border border-forest-200 px-3 py-1.5 rounded-full transition-colors';
             a.textContent = (lk.label || 'Open') + ' →';
             linkRow.appendChild(a);
           });
@@ -202,15 +216,18 @@
       scrollBox.scrollTop = scrollBox.scrollHeight;
     }
 
+    sendQueryFn = sendQuery;
     renderWelcome(log, chips, sendQuery);
 
     resetBtn.addEventListener('click', () => {
       renderWelcome(log, chips, sendQuery);
-      input.focus();
+      inputEl.focus();
     });
 
     closeBtn.addEventListener('click', () => {
       panel.classList.add('hidden');
+      syncFabVisibility();
+      btn.focus();
     });
 
     if (mic && SpeechRec) {
@@ -219,7 +236,7 @@
         rec.lang = lang === 'kn' ? 'kn-IN' : 'en-IN';
         mic.classList.add('bg-saffron-100');
         rec.onresult = (e) => {
-          input.value = e.results[0][0].transcript;
+          inputEl.value = e.results[0][0].transcript;
           mic.classList.remove('bg-saffron-100');
         };
         rec.onerror = () => mic.classList.remove('bg-saffron-100');
@@ -230,23 +247,44 @@
 
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      const q = input.value.trim();
+      const q = inputEl.value.trim();
       if (!q) return;
-      input.value = '';
+      inputEl.value = '';
       await sendQuery(q);
     });
+  }
 
-    input.focus();
+  function openPanel() {
+    ensurePanel();
+    panel.classList.remove('hidden');
+    syncFabVisibility();
+    if (inputEl) inputEl.focus();
+  }
+
+  btn.addEventListener('click', () => {
+    if (panel && !panel.classList.contains('hidden')) {
+      panel.classList.add('hidden');
+      syncFabVisibility();
+      return;
+    }
+    openPanel();
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && panel && !panel.classList.contains('hidden')) {
+      panel.classList.add('hidden');
+      syncFabVisibility();
+      btn.focus();
+    }
   });
 
   window.addEventListener('jnanamitra:ask', function (ev) {
     var q = ev && ev.detail && ev.detail.question ? String(ev.detail.question).trim() : '';
     if (!q) return;
-    if (panel.classList.contains('hidden')) {
-      panel.classList.remove('hidden');
-      fab.setAttribute('aria-expanded', 'true');
+    openPanel();
+    if (sendQueryFn) {
+      if (inputEl) inputEl.value = '';
+      sendQueryFn(q);
     }
-    input.value = q;
-    sendQuery(q);
   });
 })();

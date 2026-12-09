@@ -13,11 +13,14 @@
     var counter = root.querySelector('[data-slide-counter]');
     var prevBtn = root.querySelector('[data-slide-prev]');
     var nextBtn = root.querySelector('[data-slide-next]');
+    var toggleBtn = root.querySelector('[data-slide-toggle]');
     if (slides.length <= 1) return;
 
     var idx = 0;
     var timer = null;
     var touchStartX = 0;
+    var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var userPaused = reducedMotion;
 
     function show(n) {
       idx = (n + slides.length) % slides.length;
@@ -41,8 +44,16 @@
       if (counter) counter.textContent = (idx + 1) + ' / ' + slides.length;
     }
 
+    function syncToggleBtn() {
+      if (!toggleBtn) return;
+      toggleBtn.setAttribute('aria-pressed', userPaused ? 'true' : 'false');
+      toggleBtn.textContent = userPaused
+        ? (lang === 'kn' ? '▶ ಪ್ಲೇ' : '▶ Play')
+        : (lang === 'kn' ? '❚❚ ವಿರಾಮ' : '❚❚ Pause');
+    }
     function startAuto() {
       stopAuto();
+      if (userPaused) return;
       timer = setInterval(function () { show(idx + 1); }, 5200);
     }
     function stopAuto() {
@@ -51,6 +62,14 @@
 
     if (prevBtn) prevBtn.addEventListener('click', function () { show(idx - 1); startAuto(); });
     if (nextBtn) nextBtn.addEventListener('click', function () { show(idx + 1); startAuto(); });
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function () {
+        userPaused = !userPaused;
+        syncToggleBtn();
+        if (userPaused) stopAuto(); else startAuto();
+      });
+      syncToggleBtn();
+    }
     dots.forEach(function (d, i) {
       d.addEventListener('click', function () { show(i); startAuto(); });
     });
@@ -204,7 +223,7 @@
         recKn = 'ಶಿಫಾರಸು: ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣ ಕೇಂದ್ರ — 100% ಉಚಿತ IEP, ವಾಕ್ ಚಿಕಿತ್ಸೆ ಮತ್ತು ಫಿಸಿಯೋಥೆರಪಿ.';
       }
 
-      if (lastWing === 'puc' && score === '95plus') {
+      if ((lastWing === 'puc' || lastWing === 'puc-science' || lastWing === 'puc-commerce') && score === '95plus') {
         recEn += ' Eligible for 95%+ SSLC Merit Fee Concession! Separate PU Boys & Girls Hostels available.';
         recKn += ' 95%+ SSLC ಮೆರಿಟ್ ಶುಲ್ಕ ರಿಯಾಯಿತಿಗೆ ಅರ್ಹರು! ಪ್ರತ್ಯೇಕ ಪಿಯು ಹಾಸ್ಟೆಲ್ ಲಭ್ಯವಿದೆ.';
       }
@@ -412,22 +431,35 @@
   }
 
   // -------------------------------------------------------------------------
-  // 9. Mobile Slide-Over Navigation Drawer
+  // 9. Mobile Slide-Over Navigation Drawer (with Focus Trap & Overlay Signal)
   // -------------------------------------------------------------------------
   var mobileDrawer = document.getElementById('mobile-nav-drawer');
   var mobileOpenBtn = document.getElementById('mobile-menu-open');
   var mobileCloseBtn = document.getElementById('mobile-menu-close');
+  var drawerOpenState = false;
+
+  function notifyOverlay(isOpen) {
+    window.dispatchEvent(new CustomEvent('ui:overlay', { detail: { open: isOpen } }));
+  }
 
   function openMobileDrawer() {
-    if (!mobileDrawer) return;
+    if (!mobileDrawer || drawerOpenState) return;
+    drawerOpenState = true;
     mobileDrawer.classList.remove('hidden');
     if (mobileOpenBtn) mobileOpenBtn.setAttribute('aria-expanded', 'true');
+    notifyOverlay(true);
+    if (mobileCloseBtn) setTimeout(function () { mobileCloseBtn.focus(); }, 20);
   }
 
   function closeMobileDrawer() {
-    if (!mobileDrawer) return;
+    if (!mobileDrawer || !drawerOpenState) return;
+    drawerOpenState = false;
     mobileDrawer.classList.add('hidden');
-    if (mobileOpenBtn) mobileOpenBtn.setAttribute('aria-expanded', 'false');
+    if (mobileOpenBtn) {
+      mobileOpenBtn.setAttribute('aria-expanded', 'false');
+      mobileOpenBtn.focus();
+    }
+    notifyOverlay(false);
   }
 
   if (mobileOpenBtn) mobileOpenBtn.addEventListener('click', openMobileDrawer);
@@ -437,6 +469,22 @@
       if (e.target === mobileDrawer) closeMobileDrawer();
       var searchTrigger = e.target.closest('[data-open-search]');
       if (searchTrigger) closeMobileDrawer();
+    });
+    mobileDrawer.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab' || !drawerOpenState) return;
+      var focusables = Array.from(
+        mobileDrawer.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      );
+      if (!focusables.length) return;
+      var first = focusables[0];
+      var last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     });
   }
 
@@ -483,38 +531,122 @@
   });
 
   // -------------------------------------------------------------------------
-  // 11. Campus Photo Lightbox Modal
+  // 11. Swipeable Campus Photo Lightbox Modal (Prev/Next, 1/N, Touch Swipe, Share)
   // -------------------------------------------------------------------------
   var photoModal = document.getElementById('photo-lightbox-modal');
   var photoImg = document.getElementById('photo-lightbox-img');
   var photoCap = document.getElementById('photo-lightbox-caption');
+  var photoCounter = document.getElementById('photo-lightbox-counter');
+  var photoPrev = document.getElementById('photo-lightbox-prev');
+  var photoNext = document.getElementById('photo-lightbox-next');
+  var photoShare = document.getElementById('photo-lightbox-share');
+  var photoStage = document.getElementById('photo-lightbox-stage');
   var photoClose = document.getElementById('photo-lightbox-close');
+  var photoList = [];
+  var photoIdx = 0;
+  var photoOpenState = false;
+  var photoLastTrigger = null;
+  var photoTouchX = 0;
+
+  function renderPhotoAt(index) {
+    if (!photoList.length || !photoImg) return;
+    photoIdx = (index + photoList.length) % photoList.length;
+    var item = photoList[photoIdx];
+    photoImg.src = item.src;
+    photoImg.alt = item.cap;
+    if (photoCap) photoCap.textContent = item.cap;
+    if (photoCounter) {
+      photoCounter.textContent = photoList.length > 1 ? (photoIdx + 1) + ' / ' + photoList.length : '';
+    }
+    var multi = photoList.length > 1;
+    if (photoPrev) photoPrev.classList.toggle('hidden', !multi);
+    if (photoNext) photoNext.classList.toggle('hidden', !multi);
+  }
 
   function closePhotoModal() {
-    if (!photoModal) return;
+    if (!photoModal || !photoOpenState) return;
+    photoOpenState = false;
     photoModal.classList.add('hidden');
     if (photoImg) photoImg.src = '';
+    notifyOverlay(false);
+    if (photoLastTrigger && typeof photoLastTrigger.focus === 'function') {
+      photoLastTrigger.focus();
+    }
   }
 
   document.addEventListener('click', function (e) {
     var trigger = e.target.closest('[data-photo-lightbox]');
     if (!trigger || !photoModal || !photoImg) return;
     e.preventDefault();
-    var src = trigger.getAttribute('data-photo-lightbox') || '';
-    var cap = trigger.getAttribute('data-photo-caption') || 'Jnanavahini Campus';
-    if (!src) return;
-    photoImg.src = src;
-    photoImg.alt = cap;
-    if (photoCap) photoCap.textContent = cap;
+    var allTriggers = Array.from(document.querySelectorAll('[data-photo-lightbox]')).filter(function (el) {
+      return !el.closest('.hidden');
+    });
+    photoList = allTriggers.map(function (el) {
+      return {
+        src: el.getAttribute('data-photo-lightbox') || '',
+        cap: el.getAttribute('data-photo-caption') || 'Jnanavahini Campus',
+      };
+    }).filter(function (it) { return Boolean(it.src); });
+    if (!photoList.length) return;
+    var clickedSrc = trigger.getAttribute('data-photo-lightbox') || '';
+    var foundIdx = photoList.findIndex(function (it) { return it.src === clickedSrc; });
+    photoLastTrigger = trigger;
+    photoOpenState = true;
+    renderPhotoAt(foundIdx >= 0 ? foundIdx : 0);
     photoModal.classList.remove('hidden');
+    notifyOverlay(true);
+    if (photoClose) setTimeout(function () { photoClose.focus(); }, 20);
   });
 
+  if (photoPrev) photoPrev.addEventListener('click', function () { renderPhotoAt(photoIdx - 1); });
+  if (photoNext) photoNext.addEventListener('click', function () { renderPhotoAt(photoIdx + 1); });
   if (photoClose) photoClose.addEventListener('click', closePhotoModal);
   if (photoModal) {
     photoModal.addEventListener('click', function (e) {
       if (e.target === photoModal) closePhotoModal();
     });
   }
+  if (photoStage) {
+    photoStage.addEventListener('touchstart', function (e) {
+      if (e.touches && e.touches[0]) photoTouchX = e.touches[0].clientX;
+    }, { passive: true });
+    photoStage.addEventListener('touchend', function (e) {
+      if (!e.changedTouches || !e.changedTouches[0] || photoList.length <= 1) return;
+      var dx = e.changedTouches[0].clientX - photoTouchX;
+      if (Math.abs(dx) > 40) renderPhotoAt(dx < 0 ? photoIdx + 1 : photoIdx - 1);
+    }, { passive: true });
+  }
+  if (photoShare) {
+    photoShare.addEventListener('click', function () {
+      var item = photoList[photoIdx];
+      if (!item) return;
+      var shareUrl = window.location.origin + item.src;
+      if (navigator.share) {
+        navigator.share({ title: item.cap, text: item.cap + ' — Jnanavahini Koppa', url: shareUrl }).catch(function () {});
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(shareUrl).then(function () {
+          var prev = photoShare.textContent;
+          photoShare.textContent = lang === 'kn' ? 'ಲಿಂಕ್ ನಕಲಿಸಲಾಗಿದೆ ✓' : 'Link Copied ✓';
+          setTimeout(function () { photoShare.textContent = prev; }, 1600);
+        }).catch(function () {});
+      }
+    });
+  }
+  document.addEventListener('keydown', function (e) {
+    if (!photoOpenState || photoList.length <= 1) return;
+    if (e.key === 'ArrowLeft') renderPhotoAt(photoIdx - 1);
+    else if (e.key === 'ArrowRight') renderPhotoAt(photoIdx + 1);
+  });
+
+  // -------------------------------------------------------------------------
+  // 11b. Auto-scroll to #contact-form when ?topic= is present in URL
+  // -------------------------------------------------------------------------
+  (function initContactTopicScroll() {
+    var params = new URLSearchParams(window.location.search);
+    if (!params.get('topic')) return;
+    var cf = document.getElementById('contact-form');
+    if (cf) setTimeout(function () { cf.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120);
+  })();
 
   // =========================================================================
   // 10. Legacy v1 Hash-URL Redirector (#/about -> /en/about, etc.)

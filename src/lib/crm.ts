@@ -3,11 +3,23 @@ import { z } from 'zod';
 export const LEAD_STAGES = ['new', 'contacted', 'visited', 'applied', 'admitted', 'enrolled', 'lost'] as const;
 export type LeadStage = (typeof LEAD_STAGES)[number];
 
+function normalizeIndianPhone(val: unknown): string {
+  const digits = String(val ?? '').replace(/[^0-9]/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits;
+}
+
+const IndianPhoneSchema = z.preprocess(
+  normalizeIndianPhone,
+  z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number (e.g. 98765 43210)'),
+);
+
 export const AdmissionEnquirySchema = z.object({
   lang: z.enum(['en', 'kn']).default('en'),
   student_name: z.string().trim().min(2).max(120),
   parent_name: z.string().trim().min(2).max(120),
-  phone: z.string().trim().regex(/^[0-9+\-\s]{10,15}$/, 'Enter a valid 10-digit phone number'),
+  phone: IndianPhoneSchema,
   email: z.string().trim().email().optional().or(z.literal('')),
   wing_slug: z.enum(['shishu', 'shishu-mandira', 'primary', 'highschool', 'high-school', 'puc', 'puc-science', 'puc-commerce', 'navachetana']),
   village: z.string().trim().min(2).max(120),
@@ -29,7 +41,7 @@ export const AlumniRegistrationSchema = z.object({
   occupation: z.string().trim().max(160).optional().or(z.literal('')),
   organization: z.string().trim().max(160).optional().or(z.literal('')),
   city: z.string().trim().max(120).optional().or(z.literal('')),
-  phone: z.string().trim().regex(/^[0-9+\-\s]{10,15}$/, 'Enter a valid 10-digit phone number'),
+  phone: IndianPhoneSchema,
   email: z.string().trim().email().optional().or(z.literal('')),
   whatsapp_opt_in: z.enum(['1', '0']).optional().default('0'),
   privacy_consent: z.literal('1'),

@@ -55,8 +55,11 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         <link rel="alternate" hreflang="x-default" href={enUrl} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
+        <meta name="theme-color" content="#0a261a" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="apple-touch-icon" href="/assets/images/logo.jpg" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Merriweather:wght@700;900&family=Noto+Sans+Kannada:wght@400;500;600;700&family=Noto+Serif+Kannada:wght@600;700;800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Merriweather:wght@700&family=Noto+Sans+Kannada:wght@400;600;700&family=Noto+Serif+Kannada:wght@700&display=swap"
           rel="stylesheet"
         />
         <meta property="og:type" content="website" />
@@ -86,8 +89,8 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         {/* 3px Saffron-Gold Heritage Accent Hairline */}
         <div class="h-[3px] w-full bg-gradient-to-r from-saffron-600 via-saffron-400 to-saffron-600" />
 
-        {/* Tier 0: Top Utility Bar matching v1 */}
-        <div class="bg-forest-900 text-forest-100 text-xs border-b border-forest-800">
+        {/* Tier 0: Top Utility Bar (desktop only; mobile uses slim Tier-2 header + drawer) */}
+        <div class="hidden lg:block bg-forest-900 text-forest-100 text-xs border-b border-forest-800">
           <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-2 sm:gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="font-semibold text-saffron-400 tracking-wide truncate">॥ ವಿದ್ಯಾ ಹೃದ್ಯಾ ಸದಾ ಭವೇತ್ ॥</span>
@@ -137,8 +140,8 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </div>
         </div>
 
-        {/* Tier 1: Spacious Institutional Brand Masthead */}
-        <header id="site-masthead" class="bg-white border-b border-slate-100">
+        {/* Tier 1: Spacious Institutional Brand Masthead (desktop only to keep mobile hero above fold) */}
+        <header id="site-masthead" class="hidden lg:block bg-white border-b border-slate-100">
           <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-5 flex items-center justify-between gap-4">
             <a href={`/${lang}/`} class="flex items-center gap-3.5 sm:gap-4 min-w-0">
               <img
@@ -256,8 +259,16 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
                 {altLang === 'kn' ? 'ಕನ್ನಡ' : 'English'}
               </a>
               <a
+                href={`/${altLang}${cleanPath === '/' ? '/' : cleanPath}`}
+                hreflang={altLang}
+                aria-label={altLang === 'kn' ? 'ಕನ್ನಡ ಭಾಷೆಗೆ ಬದಲಿಸಿ' : 'Switch to English'}
+                class="lg:hidden inline-flex items-center justify-center min-h-[40px] px-2.5 rounded-xl border border-forest-200 bg-forest-50 hover:bg-forest-100 text-forest-900 text-xs font-bold transition-colors shrink-0"
+              >
+                {altLang === 'kn' ? 'ಕನ್ನಡ' : 'EN'}
+              </a>
+              <a
                 href={`/${lang}/donate`}
-                class="inline-flex items-center gap-1.5 bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-3 sm:px-3.5 py-2 rounded-xl shadow-sm transition-colors shrink-0"
+                class="inline-flex items-center gap-1.5 min-h-[40px] bg-saffron-500 hover:bg-saffron-600 text-forest-950 font-bold text-xs px-3 sm:px-3.5 py-2 rounded-xl shadow-sm transition-colors shrink-0"
               >
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
@@ -394,13 +405,13 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         {/* Mobile Bottom Tab Bar (restores v1 quick-thumb navigation on phones) */}
         <nav
           aria-label={lang === 'kn' ? 'ಮೊಬೈಲ್ ತ್ವರಿತ ನ್ಯಾವಿಗೇಷನ್' : 'Mobile quick navigation'}
-          class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg"
+          class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg pb-[env(safe-area-inset-bottom)]"
         >
           <div class="grid grid-cols-5">
             {[
               { href: `/${lang}/`, path: '/', label: lang === 'kn' ? 'ಮುಖಪುಟ' : 'Home', icon: 'home' },
               { href: `/${lang}/wings`, path: '/wings', label: lang === 'kn' ? 'ವಿಭಾಗಗಳು' : 'Wings', icon: 'wings' },
-              { href: `/${lang}/campus-life`, path: '/campus-life', label: lang === 'kn' ? 'ಗ್ಯಾಲರಿ' : 'Gallery', icon: 'gallery' },
+              { href: `/${lang}/campus-life#gallery`, path: '/campus-life', label: lang === 'kn' ? 'ಗ್ಯಾಲರಿ' : 'Gallery', icon: 'gallery' },
               { href: `/${lang}/admissions`, path: '/admissions', label: lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ' : 'Admissions', icon: 'admissions' },
               { href: `/${lang}/donate`, path: '/donate', label: lang === 'kn' ? 'ದೇಣಿಗೆ' : 'Donate', icon: 'donate' },
             ].map((tab) => {
@@ -442,7 +453,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
                       <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
                     </svg>
                   )}
-                  <span>{tab.label}</span>
+                  <span class="truncate max-w-full px-0.5">{tab.label}</span>
                 </a>
               );
             })}
@@ -477,8 +488,9 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
               <input
                 id="quick-search-input"
                 type="search"
+                enterkeyhint="search"
                 placeholder={lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ, ಪಿಯು ಕಾಲೇಜು, 80G ದೇಣಿಗೆ, ಸೂಚನೆಗಳನ್ನು ಹುಡುಕಿ...' : 'Search admissions, PU College, NEET/JEE, 80G bank details, notices...'}
-                class="flex-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                class="flex-1 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
               />
               <button
                 id="quick-search-close"
@@ -546,27 +558,58 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           </div>
         </div>
 
-        {/* Full-Size Campus Photo Lightbox Modal */}
+        {/* Full-Size Swipeable Campus Photo Lightbox Modal */}
         <div
           id="photo-lightbox-modal"
           role="dialog"
           aria-modal="true"
           aria-label="Campus Photo Viewer"
-          class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm p-4 flex items-center justify-center"
+          class="hidden fixed inset-0 z-50 bg-black/90 backdrop-blur-sm p-2 sm:p-4 flex items-center justify-center"
         >
-          <div class="w-full max-w-4xl bg-forest-950 rounded-2xl overflow-hidden border border-forest-800 shadow-2xl">
-            <div class="px-4 py-3 flex items-center justify-between gap-3 border-b border-forest-800">
-              <h3 id="photo-lightbox-caption" class="text-xs sm:text-sm font-bold text-white truncate" />
-              <button
-                id="photo-lightbox-close"
-                type="button"
-                class="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer shrink-0"
-              >
-                Close ✕
-              </button>
+          <div class="w-full max-w-4xl bg-forest-950 rounded-2xl overflow-hidden border border-forest-800 shadow-2xl flex flex-col max-h-[94dvh]">
+            <div class="px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 border-b border-forest-800">
+              <div class="min-w-0 flex-1">
+                <h3 id="photo-lightbox-caption" class="text-xs sm:text-sm font-bold text-white truncate" />
+                <div id="photo-lightbox-counter" class="text-[11px] font-mono text-saffron-400" />
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  id="photo-lightbox-share"
+                  type="button"
+                  aria-label={lang === 'kn' ? 'ಫೋಟೋ ಹಂಚಿಕೊಳ್ಳಿ' : 'Share photo'}
+                  class="min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                >
+                  <span>↗</span>
+                  <span class="hidden sm:inline">{lang === 'kn' ? 'ಹಂಚಿಕೊಳ್ಳಿ' : 'Share'}</span>
+                </button>
+                <button
+                  id="photo-lightbox-close"
+                  type="button"
+                  aria-label={lang === 'kn' ? 'ಮುಚ್ಚಿ' : 'Close photo viewer'}
+                  class="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-bold cursor-pointer inline-flex items-center justify-center"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
-            <div class="bg-black flex items-center justify-center max-h-[80vh] overflow-hidden">
-              <img id="photo-lightbox-img" src="" alt="" class="max-h-[78vh] w-auto object-contain" />
+            <div id="photo-lightbox-stage" class="relative bg-black flex items-center justify-center flex-1 min-h-[260px] max-h-[78dvh] overflow-hidden select-none">
+              <img id="photo-lightbox-img" src="" alt="" class="max-h-[76dvh] w-auto max-w-full object-contain" />
+              <button
+                id="photo-lightbox-prev"
+                type="button"
+                aria-label={lang === 'kn' ? 'ಹಿಂದಿನ ಫೋಟೋ' : 'Previous photo'}
+                class="hidden absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 hover:bg-black/85 text-white text-xl font-bold border border-white/25 flex items-center justify-center cursor-pointer"
+              >
+                ‹
+              </button>
+              <button
+                id="photo-lightbox-next"
+                type="button"
+                aria-label={lang === 'kn' ? 'ಮುಂದಿನ ಫೋಟೋ' : 'Next photo'}
+                class="hidden absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 hover:bg-black/85 text-white text-xl font-bold border border-white/25 flex items-center justify-center cursor-pointer"
+              >
+                ›
+              </button>
             </div>
           </div>
         </div>
