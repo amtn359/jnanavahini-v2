@@ -245,9 +245,9 @@ adminRoutes.get('/', async (c) => {
         db.prepare("SELECT COUNT(*) as c FROM leads WHERE (kind IS NULL OR kind != 'contact') AND stage = 'new'").first<{ c: number }>(),
         db.prepare("SELECT COUNT(*) as c FROM leads WHERE kind = 'contact' AND stage != 'closed'").first<{ c: number }>(),
         db.prepare("SELECT COUNT(*) as c FROM leads WHERE kind = 'contact' AND source = 'contact:photo-removal' AND stage != 'closed'").first<{ c: number }>(),
-        db.prepare("SELECT COUNT(*) as c FROM media WHERE consent_status = 'pending'").first<{ c: number }>(),
+        db.prepare("SELECT COUNT(*) as c FROM media WHERE consent_status = 'pending' AND (legacy_r2_key IS NULL OR legacy_r2_key NOT LIKE 'faculty/%') AND id NOT LIKE 'med_fac_%'").first<{ c: number }>(),
         db.prepare('SELECT COUNT(*) as c FROM alumni_records').first<{ c: number }>(),
-        db.prepare('SELECT COUNT(*) as c FROM media').first<{ c: number }>(),
+        db.prepare("SELECT COUNT(*) as c FROM media WHERE (legacy_r2_key IS NULL OR legacy_r2_key NOT LIKE 'faculty/%') AND id NOT LIKE 'med_fac_%'").first<{ c: number }>(),
         db.prepare("SELECT key, value FROM settings WHERE key IN ('stat_students', 'stat_teaching_staff', 'stat_support_staff')").all<{ key: string; value: string }>(),
         db
           .prepare(
@@ -816,6 +816,7 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
         `SELECT m.id, m.kind, m.legacy_r2_key, m.youtube_id, m.mime_type, m.caption_en, m.caption_kn,
                 m.consent_status, m.size_bytes, m.academic_year, m.created_at, a.title_en AS album_title
          FROM media m LEFT JOIN albums a ON a.id = m.album_id
+         WHERE (m.legacy_r2_key IS NULL OR m.legacy_r2_key NOT LIKE 'faculty/%') AND m.id NOT LIKE 'med_fac_%'
          ORDER BY m.created_at DESC LIMIT 80`,
       ).all<Record<string, unknown>>()
     ).results ?? [];
@@ -827,6 +828,7 @@ adminRoutes.get('/media', requirePermission('content:draft'), async (c) => {
         `SELECT m.id, m.kind, m.legacy_r2_key, m.youtube_id, m.mime_type, m.caption_en, m.caption_kn,
                 m.consent_status, m.created_at, a.title_en AS album_title
          FROM media m LEFT JOIN albums a ON a.id = m.album_id
+         WHERE (m.legacy_r2_key IS NULL OR m.legacy_r2_key NOT LIKE 'faculty/%') AND m.id NOT LIKE 'med_fac_%'
          ORDER BY m.created_at DESC LIMIT 80`,
       ).all<Record<string, unknown>>()
     ).results ?? [];
@@ -1368,7 +1370,7 @@ adminRoutes.post('/media/:id/delete', requirePermission('content:publish'), asyn
 });
 
 adminRoutes.get('/media/export.json', requirePermission('content:draft'), async (c) => {
-  const rows = (await c.env.DB.prepare('SELECT * FROM media ORDER BY created_at DESC').all()).results ?? [];
+  const rows = (await c.env.DB.prepare("SELECT * FROM media WHERE (legacy_r2_key IS NULL OR legacy_r2_key NOT LIKE 'faculty/%') AND id NOT LIKE 'med_fac_%' ORDER BY created_at DESC").all()).results ?? [];
   c.header('Content-Disposition', 'attachment; filename="gallery.json"');
   return c.json({ gallery: rows });
 });
@@ -1382,7 +1384,7 @@ adminRoutes.get('/poster-studio', requirePermission('content:draft'), async (c) 
   try {
     const res = await c.env.DB.prepare(
       `SELECT id, legacy_r2_key, caption_en FROM media
-       WHERE kind = 'image' AND legacy_r2_key IS NOT NULL AND consent_status IN ('not_required', 'obtained')
+       WHERE kind = 'image' AND legacy_r2_key IS NOT NULL AND legacy_r2_key NOT LIKE 'faculty/%' AND id NOT LIKE 'med_fac_%' AND consent_status IN ('not_required', 'obtained')
        ORDER BY created_at DESC LIMIT 12`,
     ).all<{ id: string; legacy_r2_key: string; caption_en: string }>();
     r2Photos = (res.results ?? [])

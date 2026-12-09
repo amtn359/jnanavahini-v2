@@ -346,7 +346,7 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
             .prepare(
               `SELECT id, legacy_r2_key, caption_en, caption_kn
                FROM media
-               WHERE kind = 'image' AND legacy_r2_key IS NOT NULL AND consent_status IN ('not_required', 'obtained')
+               WHERE kind = 'image' AND legacy_r2_key IS NOT NULL AND legacy_r2_key NOT LIKE 'faculty/%' AND id NOT LIKE 'med_fac_%' AND consent_status IN ('not_required', 'obtained')
                ORDER BY created_at DESC LIMIT 6`,
             )
             .all<Record<string, string>>()
@@ -2808,6 +2808,8 @@ publicRoutes.get('/:lang{(en|kn)}/campus-life', async (c) => {
             `SELECT id, kind, legacy_r2_key, youtube_id, caption_en, caption_kn
              FROM media
              WHERE consent_status IN ('not_required', 'obtained')
+               AND (legacy_r2_key IS NULL OR legacy_r2_key NOT LIKE 'faculty/%')
+               AND id NOT LIKE 'med_fac_%'
              ORDER BY created_at DESC LIMIT 24`,
           )
           .all<Record<string, string>>()
