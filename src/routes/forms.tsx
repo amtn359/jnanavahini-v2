@@ -1,10 +1,11 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { Env } from '../env';
 import type { AuthVariables } from '../middleware/session';
 import { SITE_CONFIG } from '../config/site';
 import { parseLang } from '../lib/i18n/t';
 import { verifyTurnstileToken } from '../middleware/turnstile';
 import { AdmissionEnquirySchema, AlumniRegistrationSchema, generateRefCode } from '../lib/crm';
+import { buildAdmissionEmail, buildContactEmail, sendStaffNotification } from '../lib/notify-email';
 import { PublicLayout } from '../views/PublicLayout';
 
 export const formRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -15,6 +16,18 @@ function toStringRecord(body: Record<string, string | File | (string | File)[]>)
     out[k] = typeof v === 'string' ? v : '';
   }
   return out;
+}
+
+function scheduleBackground(
+  c: Context<{ Bindings: Env; Variables: AuthVariables }>,
+  task: Promise<unknown>,
+): void {
+  try {
+    c.executionCtx.waitUntil(task);
+  } catch {
+    // In unit tests or runtimes without ExecutionContext, avoid unhandled rejection
+    void task.catch(() => undefined);
+  }
 }
 
 formRoutes.post('/api/forms/admissions', async (c) => {
@@ -35,6 +48,7 @@ formRoutes.post('/api/forms/admissions', async (c) => {
   const refCode = generateRefCode();
   const id = `lead_${crypto.randomUUID().slice(0, 12)}`;
   const d = parsed.data;
+  const siteUrl = c.env?.SITE_URL || 'https://jnanavahinikoppa.in';
 
   if (c.env?.DB) {
     await c.env.DB.prepare(
@@ -57,6 +71,28 @@ formRoutes.post('/api/forms/admissions', async (c) => {
       .run();
   }
 
+  const emailDraft = buildAdmissionEmail({
+    refCode,
+    studentName: d.student_name,
+    parentName: d.parent_name,
+    phone: d.phone,
+    email: d.email || undefined,
+    wingSlug: d.wing_slug,
+    village: d.village,
+    busNeeded: d.bus_needed,
+    hostelNeeded: d.hostel_needed,
+    source: d.source || 'website',
+    siteUrl,
+  });
+  scheduleBackground(
+    c,
+    sendStaffNotification(c.env, emailDraft, {
+      kind: 'admission_enquiry',
+      refCode,
+      targetId: id,
+    }),
+  );
+
   const lang = parseLang(d.lang);
   const waText = `Hello Jnanavahini Koppa, my Admission Enquiry Ref is ${refCode} (${d.student_name}, Wing: ${d.wing_slug}, Village: ${d.village}).`;
   const waHref = `https://wa.me/${SITE_CONFIG.contacts.puc.whatsappNumber}?text=${encodeURIComponent(waText)}`;
@@ -69,7 +105,7 @@ formRoutes.post('/api/forms/admissions', async (c) => {
         title: lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ ವಿಚಾರಣೆ ಸ್ವೀಕರಿಸಲಾಗಿದೆ' : 'Admission Enquiry Received',
         description: refCode,
         pathWithoutLang: '/admissions',
-        siteUrl: c.env?.SITE_URL || 'https://jnanavahinikoppa.in',
+        siteUrl,
       }}
     >
       <div class="bg-white p-8 rounded-xl border border-forest-600 max-w-xl mx-auto">
@@ -187,6 +223,7 @@ formRoutes.post('/api/forms/contact', async (c) => {
 
   const refCode = generateRefCode();
   const id = `msg_${crypto.randomUUID().slice(0, 12)}`;
+  const siteUrl = c.env?.SITE_URL || 'https://jnanavahinikoppa.in';
 
   if (c.env?.DB) {
     await c.env.DB.prepare(
@@ -209,6 +246,23 @@ formRoutes.post('/api/forms/contact', async (c) => {
   }
 
   const isPhotoRemoval = topic === 'photo-removal';
+  const contactEmailDraft = buildContactEmail({
+    refCode,
+    name,
+    phone,
+    email: email || undefined,
+    topic,
+    message,
+    siteUrl,
+  });
+  scheduleBackground(
+    c,
+    sendStaffNotification(c.env, contactEmailDraft, {
+      kind: isPhotoRemoval ? 'photo_removal' : 'contact_form',
+      refCode,
+      targetId: id,
+    }),
+  );
 
   return c.html(
     <PublicLayout
@@ -218,7 +272,7 @@ formRoutes.post('/api/forms/contact', async (c) => {
         title: lang === 'kn' ? 'ನಿಮ್ಮ ಸಂದೇಶ ಸ್ವೀಕರಿಸಲಾಗಿದೆ' : 'Message Received',
         description: refCode,
         pathWithoutLang: '/contact',
-        siteUrl: c.env?.SITE_URL || 'https://jnanavahinikoppa.in',
+        siteUrl,
       }}
     >
       <div class="bg-white p-8 rounded-2xl border border-forest-600 max-w-xl mx-auto space-y-4 shadow-sm">
