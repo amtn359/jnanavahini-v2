@@ -2,7 +2,15 @@ import { Hono } from 'hono';
 import type { Env } from '../env';
 import type { AuthVariables } from '../middleware/session';
 import { requirePermission } from '../middleware/require-role';
-import { canManageTargetRole } from '../lib/auth/rbac';
+import { canManageTargetRole, hasPermission } from '../lib/auth/rbac';
+import {
+  type CanonicalEvent,
+  computeCancelUntil,
+  isEventCancelled,
+  isEventUpcomingNow,
+  isEventWithdrawn,
+  syncEntityToFts5,
+} from '../lib/visibility';
 import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from '../lib/auth/password';
 import { verifyCsrfToken } from '../middleware/csrf';
 import { bumpContentVersion } from '../lib/content';
@@ -1366,18 +1374,38 @@ adminExtendedRoutes.post('/faculty/:id/delete', requirePermission('faculty:manag
 // ---------------------------------------------------------------------------
 adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
+  const canPublish = hasPermission(session.user.role, 'content:publish');
   const msg = c.req.query('msg');
   const err = c.req.query('error');
   const todayIst = getIstDateString();
-  const rows = (
-    await c.env.DB.prepare(
-      `SELECT e.id, e.starts_at, e.ends_at, e.location, e.is_silver_jubilee, en.title AS en_title, en.description AS en_desc, kn.title AS kn_title, kn.description AS kn_desc
-       FROM events e
-       LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
-       LEFT JOIN events_i18n kn ON kn.event_id = e.id AND kn.lang = 'kn'
-       ORDER BY e.starts_at DESC`,
-    ).all<Record<string, string>>()
-  ).results ?? [];
+  let rows: Record<string, string>[] = [];
+  try {
+    rows =
+      (
+        await c.env.DB.prepare(
+          `SELECT e.id, e.slug, e.starts_at, e.ends_at, e.location, e.status, e.is_silver_jubilee,
+                  e.audience, e.owner_label, e.cancelled_at, e.cancel_note_en, e.cancel_note_kn,
+                  e.cancel_until, e.withdrawn_at, e.version,
+                  en.title AS en_title, en.description AS en_desc,
+                  kn.title AS kn_title, kn.description AS kn_desc, kn.tr_status AS kn_tr_status
+           FROM events e
+           LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+           LEFT JOIN events_i18n kn ON kn.event_id = e.id AND kn.lang = 'kn'
+           ORDER BY e.starts_at DESC`,
+        ).all<Record<string, string>>()
+      ).results ?? [];
+  } catch {
+    rows =
+      (
+        await c.env.DB.prepare(
+          `SELECT e.id, e.starts_at, e.ends_at, e.location, e.is_silver_jubilee, en.title AS en_title, en.description AS en_desc, kn.title AS kn_title, kn.description AS kn_desc
+           FROM events e
+           LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+           LEFT JOIN events_i18n kn ON kn.event_id = e.id AND kn.lang = 'kn'
+           ORDER BY e.starts_at DESC`,
+        ).all<Record<string, string>>()
+      ).results ?? [];
+  }
 
   return c.html(
     <AdminLayout title="Events & Calendar" session={session} activeNav="events">
@@ -1424,12 +1452,18 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
           </div>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-            <input type="checkbox" name="is_silver_jubilee" value="1" />
-            Highlight as Silver Jubilee Event
-          </label>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input type="checkbox" name="is_silver_jubilee" value="1" />
+              Highlight as Silver Jubilee Event
+            </label>
+            <select name="status" class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white">
+              <option value="draft" selected={!canPublish}>Save as Draft</option>
+              {canPublish && <option value="published" selected>Publish Immediately</option>}
+            </select>
+          </div>
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
-            Save &amp; Publish Event
+            {canPublish ? 'Save Event' : 'Save Draft Event'}
           </button>
         </div>
       </form>
@@ -1458,6 +1492,21 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
           const startTimeStr = (ev.starts_at || '').slice(11, 16) || '';
           const endTimeStr = (ev.ends_at || '').slice(11, 16) || '';
           const isPast = dateStr < todayIst;
+          const evCanonical = ev as unknown as CanonicalEvent;
+          const withdrawn = isEventWithdrawn(evCanonical);
+          const cancelled = isEventCancelled(evCanonical);
+          const isDraft = ev.status === 'draft';
+          const missingKn = ev.kn_tr_status === 'missing' || !ev.kn_title;
+          const badgeText = withdrawn ? 'WITHDRAWN (410)' : cancelled ? 'CANCELLED' : isDraft ? 'DRAFT' : isPast ? 'PAST' : 'UPCOMING';
+          const badgeCls = withdrawn
+            ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700'
+            : cancelled
+              ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white'
+              : isDraft
+                ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900'
+                : isPast
+                  ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500'
+                  : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800';
           return (
             <div
               data-list-item="events"
@@ -1468,11 +1517,9 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class={isPast ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500' : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800'}>
-                      {isPast ? 'PAST' : 'UPCOMING'}
-                    </span>
+                    <span class={badgeCls}>{badgeText}</span>
                     <span class="text-sm font-bold text-slate-900">{dateStr} — {ev.en_title}</span>
-                    {!ev.kn_title ? (
+                    {missingKn ? (
                       <span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
                         ⚠ KN missing
                       </span>
@@ -1480,15 +1527,55 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                   </div>
                   <div class="text-xs text-slate-500 mt-0.5">
                     {ev.location}{startTimeStr ? ` · ${startTimeStr}${endTimeStr ? `–${endTimeStr}` : ''} IST` : ''}
+                    {cancelled && ev.cancel_note_en ? ` · Cancel note: ${ev.cancel_note_en}` : ''}
                   </div>
                 </div>
-                <form method="post" action={`/admin/events/${ev.id}/delete`} class="m-0">
-                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                  <button type="submit" data-confirm={`Delete event "${ev.en_title || 'Event'}"?`} class="px-2.5 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-red-700 text-xs font-medium cursor-pointer">
-                    Delete
-                  </button>
-                </form>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {canPublish && !withdrawn && (
+                    <form method="post" action={`/admin/events/${ev.id}/withdraw`} class="m-0">
+                      <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                      <button
+                        type="submit"
+                        data-confirm={`Withdraw event "${ev.en_title || 'Event'}"? It will be hidden everywhere and return 410 Gone.`}
+                        class="px-2.5 py-1.5 rounded-lg border border-amber-300 hover:bg-amber-50 text-amber-900 text-xs font-medium cursor-pointer"
+                      >
+                        Withdraw
+                      </button>
+                    </form>
+                  )}
+                  {canPublish && (
+                    <form method="post" action={`/admin/events/${ev.id}/delete`} class="m-0">
+                      <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                      <button type="submit" data-confirm={`Delete event "${ev.en_title || 'Event'}"?`} class="px-2.5 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-red-700 text-xs font-medium cursor-pointer">
+                        Delete
+                      </button>
+                    </form>
+                  )}
+                </div>
               </div>
+              {canPublish && !withdrawn && !cancelled && (
+                <details class="text-xs">
+                  <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 cursor-pointer font-semibold text-red-800 select-none">
+                    ⚠ Cancel / Postpone Event
+                  </summary>
+                  <form method="post" action={`/admin/events/${ev.id}/cancel`} class="mt-2.5 pt-2.5 border-t border-red-100 space-y-2">
+                    <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] font-bold uppercase text-red-800 mb-0.5">Cancellation Note (English) *</label>
+                        <input name="cancel_note_en" required placeholder="e.g., Postponed due to heavy rain; new date TBA" class="w-full border border-red-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-bold uppercase text-red-800 mb-0.5">Cancellation Note (Kannada)</label>
+                        <input name="cancel_note_kn" placeholder="optional" class="w-full border border-red-200 rounded-lg px-2.5 py-1.5 text-xs" />
+                      </div>
+                    </div>
+                    <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer">
+                      Confirm Event Cancellation (Shows 7-Day Banner &amp; Updates .ics)
+                    </button>
+                  </form>
+                </details>
+              )}
               <details class="text-xs">
                 <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">✎ Edit Event</summary>
                 <form method="post" action={`/admin/events/${ev.id}/edit`} data-event-form="1" class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
@@ -1557,6 +1644,10 @@ adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c
   const session = c.get('session')!;
   const form = await c.req.parseBody();
   if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const requestedStatus = String(form.status ?? 'published') === 'draft' ? 'draft' : 'published';
+  if (requestedStatus === 'published' && !hasPermission(session.user.role, 'content:publish')) {
+    return c.text('Forbidden: content:publish permission required to publish', 403);
+  }
   const startDate = String(form.start_date ?? '').trim();
   const rawStartTime = String(form.start_time ?? '').trim();
   const startTime = rawStartTime || '10:00';
@@ -1567,24 +1658,42 @@ adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c
   const startsAt = `${startDate}T${startTime}:00+05:30`;
   const endsAt = endTime ? `${startDate}T${endTime}:00+05:30` : null;
   const enTitle = String(form.en_title ?? '').trim();
-  const knTitle = String(form.kn_title ?? '').trim() || enTitle;
+  const rawKnTitle = String(form.kn_title ?? '').trim();
+  const knTitle = rawKnTitle || enTitle;
+  const knTrStatus = rawKnTitle ? 'reviewed' : 'missing';
   const enDesc = String(form.en_desc ?? '').trim();
   const knDesc = String(form.kn_desc ?? '').trim() || enDesc;
   const location = String(form.location ?? 'Jnanavahini Campus, Koppa').trim();
   const isSj = form.is_silver_jubilee ? 1 : 0;
   const id = `evt_${crypto.randomUUID().slice(0, 12)}`;
   const slug = `${enTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${id.slice(-4)}`;
+  const nowIso = new Date().toISOString();
 
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO events (id, slug, starts_at, ends_at, location, status, is_silver_jubilee) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, slug, startsAt, endsAt, location, 'published', isSj),
+      .bind(id, slug, startsAt, endsAt, location, requestedStatus, isSj),
     c.env.DB.prepare('INSERT INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
       .bind(id, 'en', enTitle, enDesc, 'original'),
     c.env.DB.prepare('INSERT INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, 'kn', knTitle, knDesc, 'reviewed'),
+      .bind(id, 'kn', knTitle, knDesc, knTrStatus),
+    c.env.DB.prepare(
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'CREATE_EVENT', 'event', id, JSON.stringify({ title: enTitle, status: requestedStatus })),
   ]);
+
+  const eligible = isEventUpcomingNow({ id, slug, starts_at: startsAt, ends_at: endsAt, status: requestedStatus }, nowIso);
+  await syncEntityToFts5(c.env.DB, {
+    entityType: 'event',
+    entityId: id,
+    slug,
+    eligible,
+    enTitle,
+    enBody: `${startsAt} ${location} ${enDesc}`,
+    knTitle,
+    knBody: `${startsAt} ${location} ${knDesc}`,
+  });
   await bumpContentVersion(c.env.DB);
-  return c.redirect('/admin/events?msg=Event+published', 302);
+  return c.redirect(requestedStatus === 'published' ? '/admin/events?msg=Event+published' : '/admin/events?msg=Event+saved+as+draft', 302);
 });
 
 adminExtendedRoutes.post('/events/:id/edit', requirePermission('content:draft'), async (c) => {
@@ -1592,6 +1701,14 @@ adminExtendedRoutes.post('/events/:id/edit', requirePermission('content:draft'),
   const form = await c.req.parseBody();
   if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
   const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT slug, status, cancelled_at, withdrawn_at FROM events WHERE id = ?')
+    .bind(id)
+    .first<{ slug?: string; status?: string; cancelled_at?: string | null; withdrawn_at?: string | null }>()
+    .catch(() => null);
+  const targetStatus = existing?.status || 'published';
+  if (targetStatus === 'published' && !hasPermission(session.user.role, 'content:publish')) {
+    return c.text('Forbidden: content:publish permission required to edit published events', 403);
+  }
   const startDate = String(form.start_date ?? '').trim();
   const rawStartTime = String(form.start_time ?? '').trim();
   const startTime = rawStartTime || '10:00';
@@ -1603,22 +1720,131 @@ adminExtendedRoutes.post('/events/:id/edit', requirePermission('content:draft'),
   const endsAt = endTime ? `${startDate}T${endTime}:00+05:30` : null;
   const enTitle = String(form.en_title ?? '').trim();
   if (!enTitle || !startDate) return c.redirect('/admin/events?msg=Date+and+English+title+are+required', 302);
-  const knTitle = String(form.kn_title ?? '').trim() || enTitle;
+  const rawKnTitle = String(form.kn_title ?? '').trim();
+  const knTitle = rawKnTitle || enTitle;
+  const knTrStatus = rawKnTitle ? 'reviewed' : 'missing';
   const enDesc = String(form.en_desc ?? '').trim();
   const knDesc = String(form.kn_desc ?? '').trim() || enDesc;
   const location = String(form.location ?? 'Jnanavahini Campus, Koppa').trim();
   const isSj = form.is_silver_jubilee ? 1 : 0;
+  const nowIso = new Date().toISOString();
 
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE events SET starts_at = ?, ends_at = ?, location = ?, is_silver_jubilee = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?")
-      .bind(startsAt, endsAt, location, isSj, id),
-    c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, 'en', enTitle, enDesc, 'original'),
-    c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, 'kn', knTitle, knDesc, 'reviewed'),
-  ]);
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        "UPDATE events SET starts_at = ?, ends_at = ?, location = ?, is_silver_jubilee = ?, version = COALESCE(version, 1) + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+      ).bind(startsAt, endsAt, location, isSj, id),
+      c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
+        .bind(id, 'en', enTitle, enDesc, 'original'),
+      c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
+        .bind(id, 'kn', knTitle, knDesc, knTrStatus),
+      c.env.DB.prepare(
+        'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+      ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'EDIT_EVENT', 'event', id, JSON.stringify({ title: enTitle })),
+    ]);
+  } catch {
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE events SET starts_at = ?, ends_at = ?, location = ?, is_silver_jubilee = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?")
+        .bind(startsAt, endsAt, location, isSj, id),
+      c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
+        .bind(id, 'en', enTitle, enDesc, 'original'),
+      c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
+        .bind(id, 'kn', knTitle, knDesc, knTrStatus),
+    ]);
+  }
+
+  const eligible = isEventUpcomingNow(
+    {
+      id,
+      slug: existing?.slug || id,
+      starts_at: startsAt,
+      ends_at: endsAt,
+      status: targetStatus,
+      cancelled_at: existing?.cancelled_at ?? null,
+      withdrawn_at: existing?.withdrawn_at ?? null,
+    },
+    nowIso,
+  );
+  await syncEntityToFts5(c.env.DB, {
+    entityType: 'event',
+    entityId: id,
+    slug: existing?.slug || id,
+    eligible,
+    enTitle,
+    enBody: `${startsAt} ${location} ${enDesc}`,
+    knTitle,
+    knBody: `${startsAt} ${location} ${knDesc}`,
+  });
   await bumpContentVersion(c.env.DB);
   return c.redirect('/admin/events?msg=Event+updated', 302);
+});
+
+adminExtendedRoutes.post('/events/:id/cancel', requirePermission('content:publish'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = c.req.param('id');
+  const noteEn = String(form.cancel_note_en ?? '').trim() || 'This event has been cancelled.';
+  const noteKn = String(form.cancel_note_kn ?? '').trim() || noteEn;
+  const nowIso = new Date().toISOString();
+
+  const ev = await c.env.DB.prepare('SELECT id, slug, starts_at, ends_at, status FROM events WHERE id = ?')
+    .bind(id)
+    .first<CanonicalEvent>()
+    .catch(() => null);
+  const cancelUntil = ev ? computeCancelUntil(ev, nowIso) : new Date(Date.now() + 7 * 86_400_000).toISOString();
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE events
+       SET cancelled_at = ?, cancel_note_en = ?, cancel_note_kn = ?, cancel_until = ?,
+           version = COALESCE(version, 1) + 1, updated_at = ?
+       WHERE id = ?`,
+    ).bind(nowIso, noteEn, noteKn, cancelUntil, nowIso, id),
+    c.env.DB.prepare(
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'CANCEL_EVENT', 'event', id, JSON.stringify({ noteEn, cancelUntil })),
+  ]);
+  await syncEntityToFts5(c.env.DB, {
+    entityType: 'event',
+    entityId: id,
+    slug: ev?.slug || id,
+    eligible: false,
+    enTitle: '',
+    enBody: '',
+    knTitle: '',
+    knBody: '',
+  });
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/events?msg=Event+marked+cancelled+(7-day+banner+active)', 302);
+});
+
+adminExtendedRoutes.post('/events/:id/withdraw', requirePermission('content:publish'), async (c) => {
+  const session = c.get('session')!;
+  const form = await c.req.parseBody();
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  const id = c.req.param('id');
+  const nowIso = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      'UPDATE events SET withdrawn_at = ?, version = COALESCE(version, 1) + 1, updated_at = ? WHERE id = ?',
+    ).bind(nowIso, nowIso, id),
+    c.env.DB.prepare(
+      'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'WITHDRAW_EVENT', 'event', id, JSON.stringify({ withdrawn_at: nowIso })),
+  ]);
+  await syncEntityToFts5(c.env.DB, {
+    entityType: 'event',
+    entityId: id,
+    slug: id,
+    eligible: false,
+    enTitle: '',
+    enBody: '',
+    knTitle: '',
+    knBody: '',
+  });
+  await bumpContentVersion(c.env.DB);
+  return c.redirect('/admin/events?msg=Event+withdrawn+(public+URL+now+returns+410)', 302);
 });
 
 adminExtendedRoutes.post('/events/:id/delete', requirePermission('content:publish'), async (c) => {

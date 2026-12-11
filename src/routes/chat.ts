@@ -5,7 +5,15 @@ import { parseLang } from '../lib/i18n/t';
 import { AI_LIMITS, AI_MODELS } from '../config/models';
 import { SITE_CONFIG } from '../config/site';
 import { redact } from '../lib/log';
-import { searchContent } from '../lib/search';
+import { searchContent, type SearchHit } from '../lib/search';
+import {
+  type CanonicalEvent,
+  type CanonicalNotice,
+  isEventCancelBannerActive,
+  isEventCancelled,
+  isEventWithdrawn,
+  isNoticeActiveNow,
+} from '../lib/visibility';
 import {
   detectPolicyReply,
   isClearlyOffTopic,
@@ -434,8 +442,9 @@ chatRoutes.post('/api/chat', async (c) => {
     });
   }
 
-  // 6. Retrieve FTS5 context + check daily neuron cap (90% threshold)
-  const hits = c.env?.DB ? await searchContent(c.env.DB, retrievalQuery, lang, 6) : [];
+  // 6. Retrieve FTS5 context + answer-time canonical validation + daily neuron cap (90% threshold)
+  const rawHits = c.env?.DB ? await searchContent(c.env.DB, retrievalQuery, lang, 6) : [];
+  const hits = await validateFtsHitsAgainstCanonical(c.env?.DB, rawHits, lang);
   let usedToday = 0;
   if (c.env?.DB) {
     const row = await c.env.DB.prepare('SELECT COALESCE(SUM(neurons_est), 0) AS total FROM ai_usage WHERE day_ist = ?')
@@ -487,28 +496,84 @@ chatRoutes.post('/api/chat', async (c) => {
   let resultsText = '';
   if (c.env?.DB) {
     try {
-      const evRows = (
-        await c.env.DB.prepare(
-          `SELECT e.starts_at, e.ends_at, e.location,
-                  COALESCE(NULLIF(ei.title, ''), en.title) AS title,
-                  COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
-           FROM events e
-           LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-           LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
-           WHERE e.status = 'published'
-             AND substr(e.starts_at, 1, 10) >= ?
-             AND substr(e.starts_at, 1, 10) <= ?
-           ORDER BY e.starts_at ASC LIMIT 8`,
-        )
-          .bind(lang, shiftDaysIso(-7), shiftDaysIso(35))
-          .all<{ starts_at: string; ends_at: string | null; location: string; title: string; description: string }>()
-      ).results ?? [];
-      if (evRows.length > 0) {
+      const nowIso = new Date().toISOString();
+      type ChatEventRow = {
+        id?: string;
+        slug?: string;
+        status?: string;
+        starts_at: string;
+        ends_at: string | null;
+        location: string;
+        publish_at?: string | null;
+        cancelled_at?: string | null;
+        cancel_note_en?: string | null;
+        cancel_note_kn?: string | null;
+        cancel_until?: string | null;
+        withdrawn_at?: string | null;
+        title: string;
+        description: string;
+      };
+      let evRows: ChatEventRow[] = [];
+      try {
+        evRows =
+          (
+            await c.env.DB.prepare(
+              `SELECT e.id, e.slug, e.status, e.starts_at, e.ends_at, e.location,
+                      e.publish_at, e.cancelled_at, e.cancel_note_en, e.cancel_note_kn,
+                      e.cancel_until, e.withdrawn_at,
+                      COALESCE(NULLIF(ei.title, ''), en.title) AS title,
+                      COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
+               FROM events e
+               LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+               WHERE e.status = 'published'
+                 AND substr(e.starts_at, 1, 10) >= ?
+                 AND substr(e.starts_at, 1, 10) <= ?
+               ORDER BY e.starts_at ASC LIMIT 12`,
+            )
+              .bind(lang, shiftDaysIso(-7), shiftDaysIso(35))
+              .all<ChatEventRow>()
+          ).results ?? [];
+      } catch {
+        evRows =
+          (
+            await c.env.DB.prepare(
+              `SELECT e.starts_at, e.ends_at, e.location,
+                      COALESCE(NULLIF(ei.title, ''), en.title) AS title,
+                      COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
+               FROM events e
+               LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+               WHERE e.status = 'published'
+                 AND substr(e.starts_at, 1, 10) >= ?
+                 AND substr(e.starts_at, 1, 10) <= ?
+               ORDER BY e.starts_at ASC LIMIT 8`,
+            )
+              .bind(lang, shiftDaysIso(-7), shiftDaysIso(35))
+              .all<ChatEventRow>()
+          ).results ?? [];
+      }
+      const validEvRows = evRows.filter((ev) => {
+        const canonical = ev as unknown as CanonicalEvent;
+        if (isEventWithdrawn(canonical)) return false;
+        if (ev.publish_at && Date.parse(ev.publish_at) > Date.parse(nowIso)) return false;
+        if (isEventCancelled(canonical) && !isEventCancelBannerActive(canonical, nowIso)) return false;
+        return true;
+      });
+      if (validEvRows.length > 0) {
         eventsText =
           'Campus Events (past 7 days & upcoming 35 days):\n' +
-          evRows
+          validEvRows
+            .slice(0, 8)
             .map((ev) => {
               const dt = formatEventDateTime(ev.starts_at, ev.ends_at);
+              const canonical = ev as unknown as CanonicalEvent;
+              if (isEventCancelled(canonical)) {
+                const note =
+                  (lang === 'kn' ? ev.cancel_note_kn || ev.cancel_note_en : ev.cancel_note_en || ev.cancel_note_kn) ||
+                  'Cancelled';
+                return `- [CANCELLED] ${dt}: ${ev.title} (${ev.location}) — Cancellation notice: ${note}`;
+              }
               const desc = ev.description ? ` — ${ev.description.replace(/\s+/g, ' ').slice(0, 260)}` : '';
               return `- ${dt}: ${ev.title} (${ev.location})${desc}`;
             })
@@ -661,3 +726,65 @@ chatRoutes.post('/api/chat/feedback', async (c) => {
   }
   return c.json({ ok: true });
 });
+
+export async function validateFtsHitsAgainstCanonical(
+  db: D1Database | undefined,
+  hits: SearchHit[],
+  lang: string,
+  nowIso = new Date().toISOString(),
+): Promise<SearchHit[]> {
+  if (!db || hits.length === 0) return hits;
+  const out: SearchHit[] = [];
+  for (const h of hits) {
+    if (h.entityType === 'post') {
+      try {
+        const row = await db
+          .prepare('SELECT id, slug, status, publish_at, expire_at, withdrawn_at FROM posts WHERE id = ?')
+          .bind(h.entityId)
+          .first<CanonicalNotice>();
+        if (!row || !isNoticeActiveNow(row, nowIso)) continue;
+      } catch {
+        // Minimal schema without 0005 columns: verify at least published
+        try {
+          const row = await db
+            .prepare("SELECT id FROM posts WHERE id = ? AND status = 'published'")
+            .bind(h.entityId)
+            .first<{ id: string }>();
+          if (!row) continue;
+        } catch {
+          // Keep hit if posts table unavailable
+        }
+      }
+      out.push(h);
+      continue;
+    }
+
+    if (h.entityType === 'event') {
+      try {
+        const row = await db
+          .prepare(
+            'SELECT id, slug, starts_at, ends_at, status, publish_at, cancelled_at, cancel_note_en, cancel_note_kn, cancel_until, withdrawn_at FROM events WHERE id = ?',
+          )
+          .bind(h.entityId)
+          .first<CanonicalEvent>();
+        if (!row || row.status !== 'published' || isEventWithdrawn(row)) continue;
+        if (row.publish_at && Date.parse(row.publish_at) > Date.parse(nowIso)) continue;
+        if (isEventCancelled(row)) {
+          if (!isEventCancelBannerActive(row, nowIso)) continue;
+          const note =
+            (lang === 'kn' ? row.cancel_note_kn || row.cancel_note_en : row.cancel_note_en || row.cancel_note_kn) ||
+            'Cancelled';
+          out.push({ ...h, snippet: `[CANCELLED: ${note}] ${h.snippet}` });
+          continue;
+        }
+      } catch {
+        // Minimal schema fallback
+      }
+      out.push(h);
+      continue;
+    }
+
+    out.push(h);
+  }
+  return out;
+}

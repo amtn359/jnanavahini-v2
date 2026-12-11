@@ -7,6 +7,17 @@ import type { Lang } from '../config/languages';
 import { pucCourseJsonLd } from '../lib/seo';
 import { searchContent } from '../lib/search';
 import { PublicLayout } from '../views/PublicLayout';
+import {
+  type CanonicalEvent,
+  type CanonicalNotice,
+  isEventCancelBannerActive,
+  isEventCancelled,
+  isEventUpcomingNow,
+  isEventWithdrawn,
+  isNoticeActiveNow,
+  isNoticeDeadlinePassed,
+  isNoticeWithdrawn,
+} from '../lib/visibility';
 
 export const publicRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
@@ -274,37 +285,85 @@ publicRoutes.get('/:lang{(en|kn)}/', async (c) => {
       ).results ?? []
     : [];
 
-  const notices = db
-    ? (
-        await db
-          .prepare(
-            `SELECT p.slug, p.publish_at, pi.title, pi.excerpt
-             FROM posts p
-             JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
-             WHERE p.status = 'published'
-             ORDER BY p.is_pinned DESC, p.publish_at DESC
-             LIMIT 5`,
-          )
-          .bind(lang)
-          .all<Record<string, string>>()
-      ).results ?? []
-    : [];
+  const nowIso = new Date().toISOString();
+  let notices: Record<string, string>[] = [];
+  if (db) {
+    try {
+      const rawNotices =
+        (
+          await db
+            .prepare(
+              `SELECT p.id, p.slug, p.status, p.publish_at, p.expire_at, p.deadline_at, p.withdrawn_at,
+                      pi.title, pi.excerpt
+               FROM posts p
+               JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
+               WHERE p.status = 'published'
+               ORDER BY p.is_pinned DESC, p.publish_at DESC
+               LIMIT 20`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? [];
+      notices = rawNotices
+        .filter((n) => isNoticeActiveNow(n as unknown as CanonicalNotice, nowIso))
+        .slice(0, 5);
+    } catch {
+      notices =
+        (
+          await db
+            .prepare(
+              `SELECT p.slug, p.publish_at, pi.title, pi.excerpt
+               FROM posts p
+               JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
+               WHERE p.status = 'published'
+               ORDER BY p.is_pinned DESC, p.publish_at DESC
+               LIMIT 5`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? [];
+    }
+  }
 
   const todayIst = todayIsoIst();
-  const events = db
-    ? (
-        await db
-          .prepare(
-            `SELECT e.starts_at, e.location, ei.title, ei.description
-             FROM events e
-             JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-             WHERE e.status = 'published' AND substr(e.starts_at, 1, 10) >= ?
-             ORDER BY e.starts_at ASC LIMIT 4`,
-          )
-          .bind(lang, todayIst)
-          .all<Record<string, string>>()
-      ).results ?? []
-    : [];
+  let events: Record<string, string>[] = [];
+  if (db) {
+    try {
+      const rawEvents =
+        (
+          await db
+            .prepare(
+              `SELECT e.id, e.slug, e.starts_at, e.ends_at, e.location, e.status,
+                      e.publish_at, e.cancelled_at, e.cancel_until, e.withdrawn_at,
+                      ei.title, ei.description
+               FROM events e
+               JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               WHERE e.status = 'published'
+               ORDER BY e.starts_at ASC
+               LIMIT 20`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? [];
+      events = rawEvents
+        .filter((e) => isEventUpcomingNow(e as unknown as CanonicalEvent, nowIso))
+        .slice(0, 4);
+    } catch {
+      events =
+        (
+          await db
+            .prepare(
+              `SELECT e.starts_at, e.location, ei.title, ei.description
+               FROM events e
+               JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               WHERE e.status = 'published' AND substr(e.starts_at, 1, 10) >= ?
+               ORDER BY e.starts_at ASC LIMIT 4`,
+            )
+            .bind(lang, todayIst)
+            .all<Record<string, string>>()
+        ).results ?? [];
+    }
+  }
 
   let statStudents = '742+';
   let statTeaching = 42;
@@ -2526,20 +2585,41 @@ publicRoutes.get('/:lang{(en|kn)}/donate', async (c) => {
 publicRoutes.get('/:lang{(en|kn)}/notices', async (c) => {
   const lang = parseLang(c.req.param('lang'));
   const db = c.env?.DB;
-  const items = db
-    ? (
-        await db
-          .prepare(
-            `SELECT p.slug, p.publish_at, pi.title, pi.excerpt
-             FROM posts p
-             JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
-             WHERE p.status = 'published'
-             ORDER BY p.is_pinned DESC, p.publish_at DESC`,
-          )
-          .bind(lang)
-          .all<Record<string, string>>()
-      ).results ?? []
-    : [];
+  const nowIso = new Date().toISOString();
+  let items: Record<string, string>[] = [];
+  if (db) {
+    try {
+      const raw =
+        (
+          await db
+            .prepare(
+              `SELECT p.id, p.slug, p.status, p.publish_at, p.expire_at, p.deadline_at, p.withdrawn_at,
+                      pi.title, pi.excerpt
+               FROM posts p
+               JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
+               WHERE p.status = 'published'
+               ORDER BY p.is_pinned DESC, p.publish_at DESC`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? [];
+      items = raw.filter((n) => isNoticeActiveNow(n as unknown as CanonicalNotice, nowIso));
+    } catch {
+      items =
+        (
+          await db
+            .prepare(
+              `SELECT p.slug, p.publish_at, pi.title, pi.excerpt
+               FROM posts p
+               JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
+               WHERE p.status = 'published'
+               ORDER BY p.is_pinned DESC, p.publish_at DESC`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? [];
+    }
+  }
 
   return c.html(
     <PublicLayout
@@ -2547,14 +2627,30 @@ publicRoutes.get('/:lang{(en|kn)}/notices', async (c) => {
       meta={{ lang, title: t(lang, 'nav.notices'), description: t(lang, 'home.notices_heading'), pathWithoutLang: '/notices', siteUrl: getSiteUrl(c.env) }}
     >
       <h1 class="font-heading text-3xl font-bold text-forest-900 mb-6">{t(lang, 'nav.notices')}</h1>
-      <ul class="space-y-4">
-        {items.map((n) => (
-          <li class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <a href={`/${lang}/notices/${n.slug}`} class="text-lg font-bold text-forest-900 hover:underline">{n.title}</a>
-            <p class="text-sm text-slate-700 mt-1">{n.excerpt}</p>
-          </li>
-        ))}
-      </ul>
+      {items.length > 0 ? (
+        <ul class="space-y-4">
+          {items.map((n) => {
+            const deadlinePassed = isNoticeDeadlinePassed(n as unknown as CanonicalNotice, nowIso);
+            return (
+              <li class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+                <div class="flex flex-wrap items-center gap-2">
+                  <a href={`/${lang}/notices/${n.slug}`} class="text-lg font-bold text-forest-900 hover:underline">{n.title}</a>
+                  {deadlinePassed && (
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                      {lang === 'kn' ? 'ಅಂತಿಮ ದಿನಾಂಕ ಮುಗಿದಿದೆ' : 'Deadline passed'}
+                    </span>
+                  )}
+                </div>
+                <p class="text-sm text-slate-700 mt-1">{n.excerpt}</p>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div class="bg-cream p-6 rounded-2xl border border-slate-200 text-sm text-slate-600">
+          {lang === 'kn' ? 'ಪ್ರಸ್ತುತ ಯಾವುದೇ ಸಕ್ರಿಯ ಸೂಚನೆಗಳಿಲ್ಲ.' : 'No active campus notices at the moment.'}
+        </div>
+      )}
     </PublicLayout>,
   );
 });
@@ -2563,26 +2659,157 @@ publicRoutes.get('/:lang{(en|kn)}/notices/:slug', async (c) => {
   const lang = parseLang(c.req.param('lang'));
   const slug = c.req.param('slug');
   const db = c.env?.DB;
-  const post = db
-    ? await db
+  const nowIso = new Date().toISOString();
+
+  let post: Record<string, string> | null = null;
+  if (db) {
+    try {
+      post = await db
         .prepare(
-          `SELECT pi.title, pi.excerpt, p.publish_at
+          `SELECT p.id, p.slug, p.status, p.publish_at, p.expire_at, p.deadline_at,
+                  p.linked_event_id, p.withdrawn_at,
+                  COALESCE(NULLIF(pi.title, ''), en.title) AS title,
+                  COALESCE(NULLIF(pi.excerpt, ''), en.excerpt, '') AS excerpt
+           FROM posts p
+           LEFT JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
+           LEFT JOIN posts_i18n en ON en.post_id = p.id AND en.lang = 'en'
+           WHERE p.slug = ?`,
+        )
+        .bind(lang, slug)
+        .first<Record<string, string>>();
+    } catch {
+      post = await db
+        .prepare(
+          `SELECT pi.title, pi.excerpt, p.publish_at, p.status
            FROM posts p
            JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
            WHERE p.slug = ? AND p.status = 'published'`,
         )
         .bind(lang, slug)
-        .first<Record<string, string>>()
-    : null;
+        .first<Record<string, string>>();
+    }
+  }
 
   if (!post) return c.text('Notice not found', 404);
+
+  if (isNoticeWithdrawn(post as unknown as CanonicalNotice)) {
+    return c.html(
+      <PublicLayout
+        nonce={c.get('cspNonce') ?? ''}
+        meta={{
+          lang,
+          title: lang === 'kn' ? 'ಸೂಚನೆ ಲಭ್ಯವಿಲ್ಲ' : 'Notice No Longer Available',
+          description: lang === 'kn' ? 'ಈ ಸೂಚನೆಯನ್ನು ಹಿಂಪಡೆಯಲಾಗಿದೆ.' : 'This notice is no longer available.',
+          pathWithoutLang: `/notices/${slug}`,
+          siteUrl: getSiteUrl(c.env),
+        }}
+      >
+        <div class="max-w-2xl mx-auto bg-white p-8 rounded-2xl border border-slate-200 shadow-sm text-center space-y-3">
+          <h1 class="font-heading text-2xl font-bold text-forest-900">
+            {lang === 'kn' ? 'ಈ ಸೂಚನೆ ಈಗ ಲಭ್ಯವಿಲ್ಲ' : 'This Notice Is No Longer Available'}
+          </h1>
+          <p class="text-sm text-slate-600">
+            {lang === 'kn'
+              ? 'ಇತ್ತೀಚಿನ ಕ್ಯಾಂಪಸ್ ಸೂಚನೆಗಳಿಗಾಗಿ ದಯವಿಟ್ಟು ಸೂಚನಾ ಫಲಕವನ್ನು ವೀಕ್ಷಿಸಿ.'
+              : 'Please check the Notice Board for current campus announcements.'}
+          </p>
+          <div class="pt-2">
+            <a href={`/${lang}/notices`} class="inline-flex items-center px-4 py-2 rounded-xl bg-forest-900 text-white text-xs font-bold hover:bg-forest-800">
+              {lang === 'kn' ? 'ಸೂಚನಾ ಫಲಕಕ್ಕೆ ಹಿಂತಿರುಗಿ' : 'Back to Notices'}
+            </a>
+          </div>
+        </div>
+      </PublicLayout>,
+      410,
+    );
+  }
+
+  if (!isNoticeActiveNow(post as unknown as CanonicalNotice, nowIso)) {
+    return c.text('Notice not found', 404);
+  }
+
+  const deadlinePassed = isNoticeDeadlinePassed(post as unknown as CanonicalNotice, nowIso);
+  let linkedEvent: Record<string, string> | null = null;
+  if (db && post.linked_event_id) {
+    try {
+      linkedEvent = await db
+        .prepare(
+          `SELECT e.id, e.slug, e.starts_at, e.ends_at, e.location, e.status,
+                  e.cancelled_at, e.cancel_note_en, e.cancel_note_kn, e.cancel_until, e.withdrawn_at,
+                  COALESCE(NULLIF(ei.title, ''), en.title) AS title,
+                  COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
+           FROM events e
+           LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+           LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+           WHERE e.id = ?`,
+        )
+        .bind(lang, post.linked_event_id)
+        .first<Record<string, string>>();
+    } catch {
+      linkedEvent = null;
+    }
+  }
+
+  const linkedEvCanonical = linkedEvent as unknown as CanonicalEvent | null;
+  const linkedEvVisible = linkedEvCanonical && !isEventWithdrawn(linkedEvCanonical) && linkedEvCanonical.status === 'published';
+  const linkedEvCancelled = linkedEvVisible && isEventCancelled(linkedEvCanonical);
+
   return c.html(
     <PublicLayout
       nonce={c.get('cspNonce') ?? ''}
       meta={{ lang, title: post.title ?? slug, description: post.excerpt ?? '', pathWithoutLang: `/notices/${slug}`, siteUrl: getSiteUrl(c.env) }}
     >
-      <h1 class="font-heading text-3xl font-bold text-forest-900 mb-3">{post.title}</h1>
-      <p class="text-slate-800 leading-relaxed">{post.excerpt}</p>
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <h1 class="font-heading text-3xl font-bold text-forest-900">{post.title}</h1>
+          {deadlinePassed && (
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+              {lang === 'kn' ? 'ಅಂತಿಮ ದಿನಾಂಕ ಮುಗಿದಿದೆ' : 'Deadline passed'}
+            </span>
+          )}
+        </div>
+        {deadlinePassed && (
+          <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-950 font-medium">
+            {lang === 'kn'
+              ? 'ಈ ಸೂಚನೆಯ ಅರ್ಜಿ / ನೋಂದಣಿ ಅಂತಿಮ ದಿನಾಂಕ ಮುಗಿದಿದೆ. ಹೆಚ್ಚಿನ ಮಾಹಿತಿಗಾಗಿ ಕ್ಯಾಂಪಸ್ ಕಚೇರಿಯನ್ನು ಸಂಪರ್ಕಿಸಿ.'
+              : 'The submission or registration deadline for this notice has passed. Please contact the campus office for further assistance.'}
+          </div>
+        )}
+        <p class="text-slate-800 leading-relaxed">{post.excerpt}</p>
+
+        {linkedEvVisible && linkedEvent && (
+          <div class={linkedEvCancelled ? 'p-5 rounded-2xl bg-red-50 border border-red-200 space-y-2' : 'p-5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2'}>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class={linkedEvCancelled ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-600 text-white uppercase' : 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-700 text-white uppercase'}>
+                {linkedEvCancelled
+                  ? lang === 'kn' ? 'ಕಾರ್ಯಕ್ರಮ ರದ್ದಾಗಿದೆ' : 'Event Cancelled'
+                  : lang === 'kn' ? 'ಸಂಬಂಧಿತ ಕಾರ್ಯಕ್ರಮ' : 'Linked Event'}
+              </span>
+              <span class="font-bold text-forest-900 text-base">{linkedEvent.title}</span>
+            </div>
+            <p class="text-xs font-semibold text-saffron-800">
+              {formatEventDate(linkedEvent.starts_at, lang)} · {linkedEvent.location}
+            </p>
+            {linkedEvCancelled ? (
+              <p class="text-sm text-red-900 font-medium">
+                {(lang === 'kn' ? linkedEvent.cancel_note_kn || linkedEvent.cancel_note_en : linkedEvent.cancel_note_en || linkedEvent.cancel_note_kn) ||
+                  (lang === 'kn' ? 'ಈ ಕಾರ್ಯಕ್ರಮವನ್ನು ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ / ಮುಂದೂಡಲಾಗಿದೆ.' : 'This scheduled event has been cancelled or postponed.')}
+              </p>
+            ) : (
+              !deadlinePassed && (
+                <div class="pt-1">
+                  <a
+                    href={`/${lang}/calendar.ics?id=${encodeURIComponent(linkedEvent.id ?? '')}`}
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-forest-900 text-white text-xs font-bold hover:bg-forest-800"
+                  >
+                    ⬇ {lang === 'kn' ? 'ಕ್ಯಾಲೆಂಡರ್ (.ics)' : 'Download .ics'}
+                  </a>
+                </div>
+              )
+            )}
+          </div>
+        )}
+      </div>
     </PublicLayout>,
   );
 });
@@ -2591,20 +2818,42 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
   const lang = parseLang(c.req.param('lang'));
   const db = c.env?.DB;
   const todayIst = todayIsoIst();
-  const events = db
-    ? (
-        await db
-          .prepare(
-            `SELECT e.id, e.starts_at, e.location, ei.title, ei.description
-             FROM events e
-             JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-             WHERE e.status = 'published'
-             ORDER BY e.starts_at ASC`,
-          )
-          .bind(lang)
-          .all<Record<string, string>>()
-      ).results ?? []
-    : [];
+  const nowIso = new Date().toISOString();
+  let events: Record<string, string>[] = [];
+  if (db) {
+    try {
+      events =
+        (
+          await db
+            .prepare(
+              `SELECT e.id, e.slug, e.starts_at, e.ends_at, e.location, e.status,
+                      e.publish_at, e.cancelled_at, e.cancel_note_en, e.cancel_note_kn,
+                      e.cancel_until, e.withdrawn_at, e.version,
+                      ei.title, ei.description
+               FROM events e
+               JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               WHERE e.status = 'published'
+               ORDER BY e.starts_at ASC`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? [];
+    } catch {
+      events =
+        (
+          await db
+            .prepare(
+              `SELECT e.id, e.starts_at, e.location, ei.title, ei.description
+               FROM events e
+               JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               WHERE e.status = 'published'
+               ORDER BY e.starts_at ASC`,
+            )
+            .bind(lang)
+            .all<Record<string, string>>()
+        ).results ?? [];
+    }
+  }
 
   return c.html(
     <PublicLayout
@@ -2621,10 +2870,54 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
         <img src="/assets/images/silver_jubilee_banner.jpg" alt="Rajatha Jnana Sambhrama 2026-27" class="w-full max-h-60 object-cover" />
       </div>
       {(() => {
-        const upcoming = events.filter((ev) => (ev.starts_at ?? '').slice(0, 10) >= todayIst);
-        const past = events.filter((ev) => (ev.starts_at ?? '').slice(0, 10) < todayIst).reverse();
+        const visible = events.filter((ev) => !isEventWithdrawn(ev as unknown as CanonicalEvent));
+        const cancelledBanners = visible.filter((ev) => isEventCancelBannerActive(ev as unknown as CanonicalEvent, nowIso));
+        const upcoming = visible.filter((ev) =>
+          ev.status ? isEventUpcomingNow(ev as unknown as CanonicalEvent, nowIso) : (ev.starts_at ?? '').slice(0, 10) >= todayIst,
+        );
+        const upcomingIds = new Set(upcoming.map((e) => e.id));
+        const past = visible
+          .filter(
+            (ev) =>
+              !isEventCancelled(ev as unknown as CanonicalEvent) &&
+              !upcomingIds.has(ev.id) &&
+              (!ev.publish_at || Date.parse(ev.publish_at) <= Date.parse(nowIso)),
+          )
+          .reverse();
         return (
           <div class="space-y-10">
+            {cancelledBanners.length > 0 && (
+              <section class="space-y-3">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-red-600" />
+                  <h2 class="font-heading text-xl font-bold text-red-900">
+                    {lang === 'kn' ? 'ರದ್ದಾದ / ಮುಂದೂಡಲ್ಪಟ್ಟ ಕಾರ್ಯಕ್ರಮಗಳು' : 'Cancelled / Postponed Events'}
+                  </h2>
+                </div>
+                <div class="space-y-3">
+                  {cancelledBanners.map((ev) => {
+                    const note =
+                      (lang === 'kn' ? ev.cancel_note_kn || ev.cancel_note_en : ev.cancel_note_en || ev.cancel_note_kn) ||
+                      (lang === 'kn' ? 'ಈ ಕಾರ್ಯಕ್ರಮವನ್ನು ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ.' : 'This event has been cancelled.');
+                    return (
+                      <article class="bg-red-50/90 p-5 rounded-2xl border-l-4 border-l-red-600 border border-red-200 shadow-sm">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-600 text-white uppercase">
+                            {lang === 'kn' ? 'ರದ್ದಾಗಿದೆ' : 'Cancelled'}
+                          </span>
+                          <h3 class="text-lg font-bold text-red-950 line-through">{ev.title}</h3>
+                        </div>
+                        <p class="text-xs text-red-800 font-semibold mt-1">
+                          {formatEventDate(ev.starts_at, lang)} · {ev.location}
+                        </p>
+                        <p class="text-sm text-red-950 font-medium mt-2">{note}</p>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             <section class="space-y-4">
               <div class="flex items-center gap-2">
                 <span class="w-2.5 h-2.5 rounded-full bg-emerald-500" />
@@ -2705,6 +2998,92 @@ publicRoutes.get('/:lang{(en|kn)}/events', async (c) => {
   );
 });
 
+publicRoutes.get('/:lang{(en|kn)}/events/:id', async (c) => {
+  const lang = parseLang(c.req.param('lang'));
+  const id = c.req.param('id');
+  const db = c.env?.DB;
+  let ev: Record<string, string> | null = null;
+  if (db) {
+    try {
+      ev = await db
+        .prepare(
+          `SELECT e.id, e.slug, e.starts_at, e.ends_at, e.location, e.status,
+                  e.publish_at, e.cancelled_at, e.cancel_note_en, e.cancel_note_kn,
+                  e.cancel_until, e.withdrawn_at, e.version,
+                  COALESCE(NULLIF(ei.title, ''), en.title) AS title,
+                  COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
+           FROM events e
+           LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+           LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+           WHERE e.id = ? OR e.slug = ?`,
+        )
+        .bind(lang, id, id)
+        .first<Record<string, string>>();
+    } catch {
+      ev = await db
+        .prepare(
+          `SELECT e.id, e.starts_at, e.ends_at, e.location, e.status, ei.title, ei.description
+           FROM events e
+           JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+           WHERE e.id = ?`,
+        )
+        .bind(lang, id)
+        .first<Record<string, string>>();
+    }
+  }
+  if (!ev) return c.text('Event not found', 404);
+  if (isEventWithdrawn(ev as unknown as CanonicalEvent)) {
+    return c.html(
+      <PublicLayout
+        nonce={c.get('cspNonce') ?? ''}
+        meta={{
+          lang,
+          title: lang === 'kn' ? 'ಕಾರ್ಯಕ್ರಮ ಲಭ್ಯವಿಲ್ಲ' : 'Event No Longer Available',
+          description: lang === 'kn' ? 'ಈ ಕಾರ್ಯಕ್ರಮ ಈಗ ಲಭ್ಯವಿಲ್ಲ.' : 'This event is no longer available.',
+          pathWithoutLang: `/events/${id}`,
+          siteUrl: getSiteUrl(c.env),
+        }}
+      >
+        <div class="max-w-2xl mx-auto bg-white p-8 rounded-2xl border border-slate-200 shadow-sm text-center space-y-3">
+          <h1 class="font-heading text-2xl font-bold text-forest-900">
+            {lang === 'kn' ? 'ಈ ಕಾರ್ಯಕ್ರಮ ಈಗ ಲಭ್ಯವಿಲ್ಲ' : 'This Event Is No Longer Available'}
+          </h1>
+          <p class="text-sm text-slate-600">
+            {lang === 'kn' ? 'ಪ್ರಸ್ತುತ ಕ್ಯಾಂಪಸ್ ಕಾರ್ಯಕ್ರಮಗಳಿಗಾಗಿ ಕಾರ್ಯಕ್ರಮ ಪಟ್ಟಿಯನ್ನು ವೀಕ್ಷಿಸಿ.' : 'Please visit the Events page for current campus schedules.'}
+          </p>
+          <div class="pt-2">
+            <a href={`/${lang}/events`} class="inline-flex items-center px-4 py-2 rounded-xl bg-forest-900 text-white text-xs font-bold hover:bg-forest-800">
+              {lang === 'kn' ? 'ಕಾರ್ಯಕ್ರಮಗಳಿಗೆ ಹಿಂತಿರುಗಿ' : 'Back to Events'}
+            </a>
+          </div>
+        </div>
+      </PublicLayout>,
+      410,
+    );
+  }
+  if (ev.status !== 'published') return c.text('Event not found', 404);
+  const cancelled = isEventCancelled(ev as unknown as CanonicalEvent);
+  return c.html(
+    <PublicLayout
+      nonce={c.get('cspNonce') ?? ''}
+      meta={{ lang, title: ev.title ?? id, description: ev.description ?? '', pathWithoutLang: `/events/${id}`, siteUrl: getSiteUrl(c.env) }}
+    >
+      <div class="space-y-4">
+        {cancelled && (
+          <div class="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-900 text-sm font-semibold">
+            {lang === 'kn' ? 'ರದ್ದಾಗಿದೆ: ' : 'Cancelled: '}
+            {(lang === 'kn' ? ev.cancel_note_kn || ev.cancel_note_en : ev.cancel_note_en || ev.cancel_note_kn) ||
+              (lang === 'kn' ? 'ಈ ಕಾರ್ಯಕ್ರಮವನ್ನು ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ.' : 'This event has been cancelled.')}
+          </div>
+        )}
+        <h1 class={cancelled ? 'font-heading text-3xl font-bold text-red-950 line-through' : 'font-heading text-3xl font-bold text-forest-900'}>{ev.title}</h1>
+        <p class="text-sm text-saffron-700 font-semibold">{formatEventDate(ev.starts_at, lang)} · {ev.location}</p>
+        <p class="text-slate-800 leading-relaxed">{ev.description}</p>
+      </div>
+    </PublicLayout>,
+  );
+});
+
 function formatIcsLocal(iso: string | undefined, fallbackHour = 10): string {
   const raw = (iso ?? '').trim();
   const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
@@ -2728,41 +3107,90 @@ publicRoutes.get('/:lang{(en|kn)}/calendar.ics', async (c) => {
   const lang = parseLang(c.req.param('lang'));
   const eventId = (c.req.query('id') ?? '').trim();
   const db = c.env?.DB;
-  const rows = db
-    ? eventId
-      ? (
-          await db
-            .prepare(
-              `SELECT e.id, e.starts_at, e.ends_at, e.location, ei.title
-               FROM events e
-               JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-               WHERE e.status = 'published' AND e.id = ?`,
-            )
-            .bind(lang, eventId)
-            .all<Record<string, string>>()
-        ).results ?? []
-      : (
-          await db
-            .prepare(
-              `SELECT e.id, e.starts_at, e.ends_at, e.location, ei.title
-               FROM events e
-               JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-               WHERE e.status = 'published'`,
-            )
-            .bind(lang)
-            .all<Record<string, string>>()
-        ).results ?? []
-    : [];
+  const nowIso = new Date().toISOString();
+  let rows: Record<string, string>[] = [];
+  if (db) {
+    try {
+      rows = eventId
+        ? (
+            await db
+              .prepare(
+                `SELECT e.id, e.starts_at, e.ends_at, e.location, e.status,
+                        e.publish_at, e.cancelled_at, e.cancel_until, e.withdrawn_at, e.version,
+                        ei.title
+                 FROM events e
+                 JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+                 WHERE e.status = 'published' AND e.id = ?`,
+              )
+              .bind(lang, eventId)
+              .all<Record<string, string>>()
+          ).results ?? []
+        : (
+            await db
+              .prepare(
+                `SELECT e.id, e.starts_at, e.ends_at, e.location, e.status,
+                        e.publish_at, e.cancelled_at, e.cancel_until, e.withdrawn_at, e.version,
+                        ei.title
+                 FROM events e
+                 JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+                 WHERE e.status = 'published'`,
+              )
+              .bind(lang)
+              .all<Record<string, string>>()
+          ).results ?? [];
+    } catch {
+      rows = eventId
+        ? (
+            await db
+              .prepare(
+                `SELECT e.id, e.starts_at, e.ends_at, e.location, ei.title
+                 FROM events e
+                 JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+                 WHERE e.status = 'published' AND e.id = ?`,
+              )
+              .bind(lang, eventId)
+              .all<Record<string, string>>()
+          ).results ?? []
+        : (
+            await db
+              .prepare(
+                `SELECT e.id, e.starts_at, e.ends_at, e.location, ei.title
+                 FROM events e
+                 JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+                 WHERE e.status = 'published'`,
+              )
+              .bind(lang)
+              .all<Record<string, string>>()
+          ).results ?? [];
+    }
+  }
 
-  const vevents = rows.map((r) => {
+  if (eventId && rows.length === 1 && isEventWithdrawn(rows[0] as unknown as CanonicalEvent)) {
+    return c.text('Event no longer available', 410);
+  }
+
+  const eligibleRows = rows.filter((r) => {
+    const ev = r as unknown as CanonicalEvent;
+    if (isEventWithdrawn(ev)) return false;
+    if (isEventCancelled(ev)) return Boolean(eventId) || isEventCancelBannerActive(ev, nowIso);
+    if (ev.publish_at && Date.parse(ev.publish_at) > Date.parse(nowIso)) return false;
+    return true;
+  });
+
+  const vevents = eligibleRows.map((r) => {
+    const ev = r as unknown as CanonicalEvent;
+    const cancelled = isEventCancelled(ev);
+    const seq = Math.max(0, Number(r.version ?? 1) - 1);
     const dtStart = formatIcsLocal(r.starts_at, 10);
     const dtEnd = r.ends_at ? formatIcsLocal(r.ends_at, 12) : addTwoHoursIcs(r.starts_at);
     return [
       'BEGIN:VEVENT',
       `UID:${r.id}@jnanavahinikoppa.in`,
+      `SEQUENCE:${seq}`,
+      `STATUS:${cancelled ? 'CANCELLED' : 'CONFIRMED'}`,
       `DTSTART;TZID=Asia/Kolkata:${dtStart}`,
       `DTEND;TZID=Asia/Kolkata:${dtEnd}`,
-      `SUMMARY:${(r.title ?? '').replace(/[\r\n]+/g, ' ')}`,
+      `SUMMARY:${(cancelled ? '[CANCELLED] ' : '') + (r.title ?? '').replace(/[\r\n]+/g, ' ')}`,
       `LOCATION:${(r.location ?? 'Jnanavahini Campus, Koppa').replace(/[\r\n]+/g, ' ')}`,
       'END:VEVENT',
     ].join('\r\n');
