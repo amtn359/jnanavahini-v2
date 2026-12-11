@@ -674,26 +674,49 @@
         .filter(Boolean);
 
       const mockKey = STORAGE_PREFIX + 'mock_state_' + pack.id;
+      const langBridgeKey = STORAGE_PREFIX + 'mock_lang_bridge_' + pack.id;
       const defaultState = {
         idx: 0,
         answers: {},
         flagged: {},
         submitted: false,
         rubricChecks: {},
-        selfCheckDone: false,
+        selfCheckStatus: 'in_progress', // explicit: 'in_progress' | 'finished'
         errorTags: {},
         timerMode: 'untimed', // 'untimed' | 'running' | 'paused'
         remainingSec: (pack.mock.suggestedMinutes || 15) * 60,
       };
 
-      const persisted = (isOptedIn() ? readLocalJson(mockKey, null) : null) || readSessionJson(mockKey, null);
+      // Consume one-shot locale switch handoff if present (keeps guest reloads ephemeral)
+      const bridgeState = readSessionJson(langBridgeKey, null);
+      if (bridgeState) {
+        try { sessionStorage.removeItem(langBridgeKey); } catch { /* ignore */ }
+      }
+      const localState = isOptedIn() ? readLocalJson(mockKey, null) : null;
+      const persisted = bridgeState || localState;
       const mState = Object.assign({}, defaultState, persisted || {});
+      // Backward compatibility for older saved submissions lacking explicit selfCheckStatus:
+      // retain answers & rubricChecks, treat self-check as 'in_progress' so learner finishes explicitly.
+      if (mState.selfCheckStatus !== 'finished' && mState.selfCheckStatus !== 'in_progress') {
+        mState.selfCheckStatus = 'in_progress';
+      }
+      if (!persisted || persisted.selfCheckStatus === undefined) {
+        mState.selfCheckStatus = 'in_progress';
+      }
+      delete mState.selfCheckDone;
+
       let timerInterval = null;
 
       function saveMockState() {
-        writeSessionJson(mockKey, mState);
         if (isOptedIn()) writeLocalJson(mockKey, mState);
       }
+
+      // Preserve active attempt state across explicit EN <-> KN language switcher links even in guest mode
+      document.querySelectorAll('a[hreflang="en"], a[hreflang="kn"]').forEach((link) => {
+        link.addEventListener('click', () => {
+          writeSessionJson(langBridgeKey, mState);
+        });
+      });
 
       function formatClock(sec) {
         const s = Math.max(0, Math.floor(sec));
@@ -732,7 +755,6 @@
         let autoMax = 0;
         let rubricEarned = 0;
         let rubricMax = 0;
-        let rubricTouched = 0;
 
         mockItems.forEach((it) => {
           const raw = (mState.answers[it.id] || '').trim();
@@ -748,7 +770,6 @@
           } else {
             rubricMax += it.marks;
             const checked = mState.rubricChecks[it.id] || [];
-            if (checked.length > 0) rubricTouched += 1;
             let e = 0;
             checked.forEach((cIdx) => {
               if (it.assessment.rubric[cIdx]) e += it.assessment.rubric[cIdx].marks;
@@ -757,11 +778,21 @@
           }
         });
 
-        const awaiting = rubricMax > 0 && !mState.selfCheckDone && rubricTouched === 0;
-        return { autoEarned, autoMax, rubricEarned, rubricMax, awaiting, combined: awaiting ? null : autoEarned + rubricEarned, totalMax: autoMax + rubricMax };
+        const finished = mState.selfCheckStatus === 'finished';
+        const awaiting = rubricMax > 0 && !finished;
+        return {
+          autoEarned,
+          autoMax,
+          rubricEarned,
+          rubricMax,
+          finished,
+          awaiting,
+          combined: awaiting ? null : autoEarned + rubricEarned,
+          totalMax: autoMax + rubricMax,
+        };
       }
 
-      function renderMock() {
+      function renderMock(focusTarget) {
         container.textContent = '';
 
         // Timer & Question Navigator Bar
@@ -950,10 +981,11 @@
           sub.type = 'button';
           sub.addEventListener('click', () => {
             mState.submitted = true;
+            mState.selfCheckStatus = 'in_progress';
             mState.timerMode = 'paused';
             stopTimerLoop();
             saveMockState();
-            renderMock();
+            renderMock('summary');
           });
           rightBtns.appendChild(sub);
 
@@ -963,35 +995,67 @@
           return;
         }
 
-        // AFTER SUBMISSION: Split Auto vs Self-Assessed Score + Full Review & Rubrics (QA-05 & QA-06)
+        // AFTER SUBMISSION: Explicit Self-Check Flow (in_progress -> Finish self-check -> finished / Edit self-check)
         const scores = computeMockScores();
-        const summary = el('div', 'bg-forest-950 text-white rounded-2xl p-5 mb-6 space-y-2');
+        const summary = el('div', 'bg-forest-950 text-white rounded-2xl p-5 mb-6 space-y-2.5');
+        summary.id = 'mock-score-summary';
+        summary.setAttribute('tabindex', '-1');
+        summary.setAttribute('role', 'status');
+        summary.setAttribute('aria-live', 'polite');
+
         summary.appendChild(el('p', 'text-xs font-bold uppercase text-saffron-400', kn ? 'ಮಾದರಿ ಪರೀಕ್ಷೆಯ ಫಲಿತಾಂಶ (ಅಭ್ಯಾಸಕ್ಕೆ ಮಾತ್ರ)' : 'Practice Mock Result (Practice only)'));
-        summary.appendChild(
-          el(
-            'p',
-            'text-sm sm:text-base font-bold',
-            kn
-              ? `ಸ್ವಯಂಚಾಲಿತ ಅಂಕ: ${scores.autoEarned}/${scores.autoMax} · ${
-                  scores.awaiting
-                    ? `${scores.rubricMax} ಅಂಕಗಳು ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನಕ್ಕೆ ಬಾಕಿ ಇವೆ`
-                    : `ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ: ${scores.rubricEarned}/${scores.rubricMax} · ಒಟ್ಟು: ${scores.combined}/${scores.totalMax} (ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ)`
-                }`
-              : `Auto score: ${scores.autoEarned}/${scores.autoMax} · ${
-                  scores.awaiting
-                    ? `${scores.rubricMax} marks awaiting self-check`
-                    : `Rubric self-check: ${scores.rubricEarned}/${scores.rubricMax} · Combined practice score: ${scores.combined}/${scores.totalMax} (self-assessed)`
-                }`,
-          ),
+        const scoreLine = el(
+          'p',
+          'text-sm sm:text-base font-bold',
+          kn
+            ? scores.awaiting
+              ? `ಸ್ವಯಂಚಾಲಿತ ಅಂಕ ${scores.autoEarned}/${scores.autoMax} · ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನಕ್ಕೆ ${scores.rubricMax} ಅಂಕಗಳು ಬಾಕಿ ಇವೆ`
+              : `ಸ್ವಯಂಚಾಲಿತ ಅಂಕ ${scores.autoEarned}/${scores.autoMax} · ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ ${scores.rubricEarned}/${scores.rubricMax} · ಒಟ್ಟು ಅಭ್ಯಾಸ ಅಂಕ ${scores.combined}/${scores.totalMax} (ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ)`
+            : scores.awaiting
+              ? `Auto score ${scores.autoEarned}/${scores.autoMax} · ${scores.rubricMax} marks awaiting self-check`
+              : `Auto score ${scores.autoEarned}/${scores.autoMax} · Self-assessed ${scores.rubricEarned}/${scores.rubricMax} · Combined practice score ${scores.combined}/${scores.totalMax} (self-assessed)`,
         );
-        const retakeBtn = el('button', 'mt-2 px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer', kn ? 'ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ' : 'Retake Mock');
+        summary.appendChild(scoreLine);
+
+        if (scores.awaiting) {
+          summary.appendChild(
+            el(
+              'p',
+              'text-xs text-forest-100',
+              kn
+                ? 'ನಿಮ್ಮ ಉತ್ತರಕ್ಕೆ ಅನ್ವಯಿಸುವ ಮಾನದಂಡಗಳನ್ನು ಮಾತ್ರ ಆರಿಸಿ, ನಂತರ ಕೆಳಗಿನ "ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ ಮುಗಿಸಿ" ಬಟನ್ ಒತ್ತಿ.'
+                : 'Select only the criteria your work meets below, then click "Finish self-check" to record your final total.',
+            ),
+          );
+        }
+
+        const summaryActions = el('div', 'flex flex-wrap items-center gap-2 pt-1');
+        if (scores.finished && scores.rubricMax > 0) {
+          const editTopBtn = el(
+            'button',
+            'px-3.5 py-1.5 rounded-xl bg-saffron-500 hover:bg-saffron-400 text-forest-950 text-xs font-bold cursor-pointer',
+            kn ? 'ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ ತಿದ್ದಿ' : 'Edit self-check',
+          );
+          editTopBtn.id = 'mock-edit-self-check-top';
+          editTopBtn.type = 'button';
+          editTopBtn.addEventListener('click', () => {
+            mState.selfCheckStatus = 'in_progress';
+            saveMockState();
+            renderMock('rubric');
+          });
+          summaryActions.appendChild(editTopBtn);
+        }
+
+        const retakeBtn = el('button', 'px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer', kn ? 'ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ' : 'Retake Mock');
         retakeBtn.type = 'button';
         retakeBtn.addEventListener('click', () => {
           Object.assign(mState, JSON.parse(JSON.stringify(defaultState)));
+          try { sessionStorage.removeItem(langBridgeKey); } catch { /* ignore */ }
           saveMockState();
           renderMock();
         });
-        summary.appendChild(retakeBtn);
+        summaryActions.appendChild(retakeBtn);
+        summary.appendChild(summaryActions);
         container.appendChild(summary);
 
         mockItems.forEach((it, i) => {
@@ -1023,15 +1087,16 @@
               const cb = document.createElement('input');
               cb.type = 'checkbox';
               cb.checked = checked.includes(rIdx);
-              cb.className = 'mt-1 accent-forest-900';
+              cb.disabled = scores.finished;
+              cb.setAttribute('data-mock-rubric-cb', '1');
+              cb.className = 'mt-1 accent-forest-900 disabled:opacity-60';
               cb.addEventListener('change', () => {
+                if (mState.selfCheckStatus === 'finished') return;
                 const next = new Set(mState.rubricChecks[it.id] || []);
                 if (cb.checked) next.add(rIdx);
                 else next.delete(rIdx);
                 mState.rubricChecks[it.id] = Array.from(next);
-                mState.selfCheckDone = true;
                 saveMockState();
-                renderMock();
               });
               lbl.appendChild(cb);
               lbl.appendChild(document.createTextNode(`[${r.marks}] ${r.criterion[lang]}`));
@@ -1069,6 +1134,71 @@
 
           container.appendChild(card);
         });
+
+        // Explicit Finish self-check / Edit self-check control after the final rubric
+        if (scores.rubricMax > 0) {
+          const finishBox = el('div', 'bg-forest-50 border border-forest-200 rounded-2xl p-4 sm:p-5 mt-5 flex flex-wrap items-center justify-between gap-3');
+          if (scores.awaiting) {
+            const helper = el(
+              'p',
+              'text-xs sm:text-sm text-forest-950 max-w-xl',
+              kn
+                ? 'ಯಾವುದೇ ಮಾನದಂಡ ಪೂರೈಸದಿದ್ದರೆ, ಎಲ್ಲ ಚೌಕಗಳನ್ನು ಗುರುತಿಸದೆ ಮೌಲ್ಯಮಾಪನ ಮುಗಿಸಿ.'
+                : 'If none of the criteria apply, leave all boxes unchecked and finish.',
+            );
+            finishBox.appendChild(helper);
+
+            const finishBtn = el(
+              'button',
+              'px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-saffron-400 text-xs sm:text-sm font-bold cursor-pointer shrink-0',
+              kn ? 'ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ ಮುಗಿಸಿ' : 'Finish self-check',
+            );
+            finishBtn.id = 'mock-finish-self-check';
+            finishBtn.type = 'button';
+            finishBtn.addEventListener('click', () => {
+              mState.selfCheckStatus = 'finished';
+              saveMockState();
+              renderMock('edit');
+            });
+            finishBox.appendChild(finishBtn);
+          } else {
+            const doneText = el(
+              'p',
+              'text-xs sm:text-sm font-bold text-forest-950',
+              kn
+                ? `ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ ಪೂರ್ಣಗೊಂಡಿದೆ: ${scores.rubricEarned}/${scores.rubricMax} · ಒಟ್ಟು ${scores.combined}/${scores.totalMax} (ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ)`
+                : `Self-check complete: ${scores.rubricEarned}/${scores.rubricMax} · Combined ${scores.combined}/${scores.totalMax} (self-assessed)`,
+            );
+            finishBox.appendChild(doneText);
+
+            const editBtn = el(
+              'button',
+              'px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-forest-300 text-forest-900 text-xs sm:text-sm font-bold cursor-pointer shrink-0',
+              kn ? 'ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ ತಿದ್ದಿ' : 'Edit self-check',
+            );
+            editBtn.id = 'mock-edit-self-check';
+            editBtn.type = 'button';
+            editBtn.addEventListener('click', () => {
+              mState.selfCheckStatus = 'in_progress';
+              saveMockState();
+              renderMock('rubric');
+            });
+            finishBox.appendChild(editBtn);
+          }
+          container.appendChild(finishBox);
+        }
+
+        // Accessible focus management on state transitions
+        if (focusTarget === 'summary') {
+          const sEl = document.getElementById('mock-score-summary');
+          if (sEl) sEl.focus();
+        } else if (focusTarget === 'edit') {
+          const eEl = document.getElementById('mock-edit-self-check-top') || document.getElementById('mock-edit-self-check');
+          if (eEl) eEl.focus();
+        } else if (focusTarget === 'rubric') {
+          const firstCb = container.querySelector('[data-mock-rubric-cb="1"]');
+          if (firstCb) firstCb.focus();
+        }
       }
 
       if (mState.timerMode === 'running' && !mState.submitted) {

@@ -61,40 +61,60 @@ describe('Jnanavahini Student Hub — QA Vectors & Acceptance Matrix', () => {
     }
   });
 
-  it('QA-05: scores Class 10 Maths mock with 3/3 auto, 6/7 rubric, 9/10 self-assessed', () => {
+  it('QA-05 & Fix Brief Tests 1, 3, 5: Maths partial check hides combined until Finish, supports 0/7 finish and edit', () => {
     const pack = getPackById('JH-SAMPLE-M10-AP');
     expect(pack).toBeDefined();
     if (!pack) return;
 
-    const beforeSelf = scoreMockSubmission(pack, { 'M10-AP-M01': 'C', 'M10-AP-M02': '73' }, {}, false);
-    expect(beforeSelf.autoEarned).toBe(3);
-    expect(beforeSelf.autoMax).toBe(3);
-    expect(beforeSelf.awaitingSelfCheck).toBe(true);
-    expect(beforeSelf.combinedEarned).toBeNull();
+    // Partial selection while in_progress MUST NOT show combined score
+    const partial = scoreMockSubmission(pack, { 'M10-AP-M01': 'C', 'M10-AP-M02': '73' }, { 'M10-AP-M03': [0] }, 'in_progress');
+    expect(partial.autoEarned).toBe(3);
+    expect(partial.autoMax).toBe(3);
+    expect(partial.awaitingSelfCheck).toBe(true);
+    expect(partial.combinedEarned).toBeNull();
 
-    const afterSelf = scoreMockSubmission(
+    // Explicit Finish with 6/7 rubric -> 9/10 combined
+    const finished = scoreMockSubmission(
       pack,
       { 'M10-AP-M01': 'C', 'M10-AP-M02': '73' },
       { 'M10-AP-M03': [0, 1], 'M10-AP-M04': [0, 1, 2, 3] },
-      true,
+      'finished',
     );
-    expect(afterSelf.autoEarned).toBe(3);
-    expect(afterSelf.rubricEarned).toBe(6);
-    expect(afterSelf.combinedEarned).toBe(9);
-    expect(afterSelf.combinedMax).toBe(10);
-    expect(afterSelf.scoreLabel).toBe('self_assessed');
+    expect(finished.autoEarned).toBe(3);
+    expect(finished.rubricEarned).toBe(6);
+    expect(finished.combinedEarned).toBe(9);
+    expect(finished.combinedMax).toBe(10);
+    expect(finished.scoreLabel).toBe('self_assessed');
+
+    // Explicit Finish with 0 boxes checked -> 0/7 self-assessed, 3/10 combined
+    const zeroFinish = scoreMockSubmission(pack, { 'M10-AP-M01': 'C', 'M10-AP-M02': '73' }, {}, 'finished');
+    expect(zeroFinish.awaitingSelfCheck).toBe(false);
+    expect(zeroFinish.rubricEarned).toBe(0);
+    expect(zeroFinish.combinedEarned).toBe(3);
   });
 
-  it('QA-06: scores II PUC Commerce mock with 1/3 auto, 7/7 rubric, 8/10 self-assessed', () => {
+  it('QA-06 & Fix Brief Tests 2, 3: Accountancy hides combined even with all 7 checked before Finish, and supports 0/7 finish', () => {
     const pack = getPackById('JH-SAMPLE-PUC2-ACC');
     expect(pack).toBeDefined();
     if (!pack) return;
 
+    // All 7 checked while still in_progress -> combined MUST remain null
+    const beforeFinish = scoreMockSubmission(
+      pack,
+      { 'PUC2-ACC-M01': 'C', 'PUC2-ACC-M02': '7,200' },
+      { 'PUC2-ACC-M03': [0, 1, 2], 'PUC2-ACC-M04': [0, 1, 2, 3] },
+      'in_progress',
+    );
+    expect(beforeFinish.autoEarned).toBe(1);
+    expect(beforeFinish.awaitingSelfCheck).toBe(true);
+    expect(beforeFinish.combinedEarned).toBeNull();
+
+    // Explicit Finish -> 7/7 rubric, 8/10 combined
     const scored = scoreMockSubmission(
       pack,
       { 'PUC2-ACC-M01': 'C', 'PUC2-ACC-M02': '7,200' },
       { 'PUC2-ACC-M03': [0, 1, 2], 'PUC2-ACC-M04': [0, 1, 2, 3] },
-      true,
+      'finished',
     );
     expect(scored.autoEarned).toBe(1);
     expect(scored.autoMax).toBe(3);
@@ -102,6 +122,11 @@ describe('Jnanavahini Student Hub — QA Vectors & Acceptance Matrix', () => {
     expect(scored.combinedEarned).toBe(8);
     expect(scored.combinedMax).toBe(10);
     expect(scored.scoreLabel).toBe('self_assessed');
+
+    // Explicit Finish with 0 boxes checked -> 0/7 self-assessed, 1/10 combined
+    const zeroFinish = scoreMockSubmission(pack, { 'PUC2-ACC-M01': 'C', 'PUC2-ACC-M02': '7,200' }, {}, 'finished');
+    expect(zeroFinish.rubricEarned).toBe(0);
+    expect(zeroFinish.combinedEarned).toBe(1);
   });
 
   it('A09: revision planner produces 1-day checklist and rebalances on missed days', () => {

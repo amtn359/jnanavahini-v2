@@ -173,6 +173,8 @@ export function prioritizeReviewQueue(
   return scored.slice(0, limit).map((s) => s.item);
 }
 
+export type SelfCheckStatus = 'in_progress' | 'finished';
+
 export interface MockScoreSummary {
   autoEarned: number;
   autoMax: number;
@@ -180,6 +182,7 @@ export interface MockScoreSummary {
   rubricMax: number;
   rubricItemsCheckedCount: number;
   rubricItemsTotalCount: number;
+  selfCheckStatus: SelfCheckStatus;
   awaitingSelfCheck: boolean;
   combinedEarned: number | null;
   combinedMax: number;
@@ -191,14 +194,16 @@ export interface MockScoreSummary {
  * Deterministic mock scorer:
  * - Objective items (single_choice, number) score full marks or 0 (all-or-nothing)
  * - Self-mark items score sum of checked rubric criteria marks
- * - Combined mark is reported only after at least one rubric self-check is confirmed
+ * - Combined mark is reported ONLY when selfCheckStatus === 'finished' (never inferred from checkbox count)
  */
 export function scoreMockSubmission(
   pack: StudyPack,
   answers: Record<string, string>,
   rubricChecks: Record<string, number[]>,
-  selfCheckCompleted = false,
+  selfCheckStatus: SelfCheckStatus | boolean = 'in_progress',
 ): MockScoreSummary {
+  const normalizedStatus: SelfCheckStatus =
+    selfCheckStatus === 'finished' || selfCheckStatus === true ? 'finished' : 'in_progress';
   const mockItems = pack.mock.itemIds
     .map((id) => pack.items.find((it) => it.id === id))
     .filter((it): it is PracticeItem => Boolean(it));
@@ -254,7 +259,7 @@ export function scoreMockSubmission(
     }
   }
 
-  const awaitingSelfCheck = rubricMax > 0 && !selfCheckCompleted && rubricItemsCheckedCount === 0;
+  const awaitingSelfCheck = rubricMax > 0 && normalizedStatus !== 'finished';
   const combinedMax = autoMax + rubricMax;
   const combinedEarned = awaitingSelfCheck ? null : autoEarned + rubricEarned;
 
@@ -265,6 +270,7 @@ export function scoreMockSubmission(
     rubricMax,
     rubricItemsCheckedCount,
     rubricItemsTotalCount,
+    selfCheckStatus: normalizedStatus,
     awaitingSelfCheck,
     combinedEarned,
     combinedMax,
