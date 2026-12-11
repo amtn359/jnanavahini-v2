@@ -8,9 +8,8 @@ import {
   type CanonicalEvent,
   type CanonicalNotice,
   computeAttentionQueue,
+  getNoticeEffectiveStatus,
   isNoticeActiveNow,
-  isNoticeExpired,
-  isNoticeWithdrawn,
   syncEntityToFts5,
 } from '../lib/visibility';
 import { verifyPassword } from '../lib/auth/password';
@@ -275,6 +274,7 @@ adminRoutes.get('/', async (c) => {
   const staffSummary = `${settingsMap.get('stat_teaching_staff') ?? '42'} + ${settingsMap.get('stat_support_staff') ?? '14'}`;
 
   let attentionItems: AttentionItem[] = [];
+  let activeNoticesCount: number | null = null;
   if (db) {
     try {
       const [attPosts, attEvents, snoozeRows, cronRow] = await Promise.all([
@@ -305,11 +305,15 @@ adminRoutes.get('/', async (c) => {
       for (const s of snoozeRows.results ?? []) {
         snoozes[s.occurrence_key] = s.snoozed_until;
       }
+      const nowIsoOv = new Date().toISOString();
+      const loadedPosts = attPosts.results ?? [];
+      activeNoticesCount = loadedPosts.filter((p) => isNoticeActiveNow(p, nowIsoOv)).length;
       attentionItems = computeAttentionQueue({
-        posts: attPosts.results ?? [],
+        posts: loadedPosts,
         events: attEvents.results ?? [],
         lastCronAt: cronRow?.value ?? null,
         snoozes,
+        nowIso: nowIsoOv,
       });
     } catch {
       attentionItems = [];
@@ -431,7 +435,7 @@ adminRoutes.get('/', async (c) => {
         </div>
         <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
           <div class="text-[11px] font-semibold text-slate-600">Active Notices</div>
-          <div class="text-2xl font-extrabold text-slate-900 mt-1">{postsRow?.c ?? 0}</div>
+          <div class="text-2xl font-extrabold text-slate-900 mt-1">{activeNoticesCount ?? postsRow?.c ?? 0}</div>
           <div class="text-[10px] text-slate-500 mt-0.5">Published live</div>
         </div>
         <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
@@ -747,7 +751,7 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
             <label for="notice-status" class="block text-xs font-semibold text-slate-700 mb-1">Publish Status</label>
             <select id="notice-status" name="status" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
               <option value="draft" selected>Save as Draft (Recommended)</option>
-              {canPublish && <option value="published">Publish Immediately</option>}
+              {canPublish && <option value="published">Publish / Schedule (uses Publish On date if future)</option>}
             </select>
           </div>
           <button
@@ -774,7 +778,10 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
           <select data-list-filter="notices" data-filter-key="status" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
             <option value="all">All Statuses</option>
             <option value="published">Published</option>
+            <option value="scheduled">Scheduled</option>
             <option value="draft">Draft</option>
+            <option value="expired">Expired</option>
+            <option value="withdrawn">Withdrawn</option>
           </select>
           <a href="/admin/notices/export.json" class="text-xs font-semibold text-forest-800 hover:underline pl-1">
             Download JSON
@@ -784,22 +791,35 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
       <div class="space-y-2.5" data-list-container="notices">
         {rows.map((n) => {
           const canonical = n as unknown as CanonicalNotice;
-          const withdrawn = isNoticeWithdrawn(canonical);
-          const expired = isNoticeExpired(canonical, nowIso);
+          const effectiveStatus = getNoticeEffectiveStatus(canonical, nowIso);
+          const withdrawn = effectiveStatus === 'withdrawn';
+          const isScheduled = effectiveStatus === 'scheduled';
           const missingKn = n.kn_tr_status === 'missing' || !n.kn_title;
-          const badgeLabel = withdrawn ? 'Withdrawn (410)' : expired ? 'Expired' : n.status === 'published' ? 'Published' : 'Draft';
-          const badgeClass = withdrawn
-            ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800'
-            : expired
-              ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700'
-              : n.status === 'published'
-                ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800'
-                : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800';
+          const badgeLabel =
+            effectiveStatus === 'withdrawn'
+              ? 'Withdrawn (410)'
+              : effectiveStatus === 'scheduled'
+                ? 'Scheduled'
+                : effectiveStatus === 'expired'
+                  ? 'Expired'
+                  : effectiveStatus === 'published'
+                    ? 'Published'
+                    : 'Draft';
+          const badgeClass =
+            effectiveStatus === 'withdrawn'
+              ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800'
+              : effectiveStatus === 'scheduled'
+                ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-900'
+                : effectiveStatus === 'expired'
+                  ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700'
+                  : effectiveStatus === 'published'
+                    ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800'
+                    : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800';
           return (
             <div
               data-list-item="notices"
               data-search-text={`${n.en_title || ''} ${n.kn_title || ''} ${n.en_body || ''} ${n.type || ''}`.toLowerCase()}
-              data-status={n.status || 'draft'}
+              data-status={effectiveStatus}
               class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3"
             >
               <div class="flex flex-wrap items-center justify-between gap-3">
@@ -818,7 +838,9 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
                     <span class="uppercase font-semibold text-forest-800">{n.type}</span>
                     <span>·</span>
                     <span class={badgeClass}>{badgeLabel}</span>
-                    <span>· {(n.created_at || '').slice(0, 10)}</span>
+                    <span>
+                      · {isScheduled && n.publish_at ? `Scheduled for ${n.publish_at.slice(0, 10)} (IST)` : (n.created_at || '').slice(0, 10)}
+                    </span>
                     {n.expire_at && <span class="text-slate-600">· Exp: {n.expire_at.slice(0, 10)}</span>}
                     {n.deadline_at && <span class="text-amber-800 font-medium">· Deadline: {n.deadline_at.slice(0, 10)}</span>}
                     {n.review_at && <span class="text-slate-600">· Review: {n.review_at.slice(0, 10)}</span>}

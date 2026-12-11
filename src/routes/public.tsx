@@ -16,6 +16,7 @@ import {
   isEventWithdrawn,
   isNoticeActiveNow,
   isNoticeDeadlinePassed,
+  isNoticePubliclyArchived,
   isNoticeWithdrawn,
 } from '../lib/visibility';
 
@@ -2668,6 +2669,7 @@ publicRoutes.get('/:lang{(en|kn)}/notices/:slug', async (c) => {
         .prepare(
           `SELECT p.id, p.slug, p.status, p.publish_at, p.expire_at, p.deadline_at,
                   p.linked_event_id, p.withdrawn_at,
+                  pi.title AS raw_lang_title, pi.tr_status AS lang_tr_status,
                   COALESCE(NULLIF(pi.title, ''), en.title) AS title,
                   COALESCE(NULLIF(pi.excerpt, ''), en.excerpt, '') AS excerpt
            FROM posts p
@@ -2724,7 +2726,62 @@ publicRoutes.get('/:lang{(en|kn)}/notices/:slug', async (c) => {
     );
   }
 
-  if (!isNoticeActiveNow(post as unknown as CanonicalNotice, nowIso)) {
+  const postCanonical = post as unknown as CanonicalNotice;
+  const isFallbackLocale = lang === 'kn' && (post.lang_tr_status === 'missing' || !post.raw_lang_title);
+
+  if (!isNoticeActiveNow(postCanonical, nowIso)) {
+    if (isNoticePubliclyArchived(postCanonical, nowIso)) {
+      return c.html(
+        <PublicLayout
+          nonce={c.get('cspNonce') ?? ''}
+          meta={{
+            lang,
+            title: `${post.title ?? slug} (${lang === 'kn' ? 'ಸಂಗ್ರಹಿತ' : 'Archived'})`,
+            description: post.excerpt ?? '',
+            pathWithoutLang: `/notices/${slug}`,
+            siteUrl: getSiteUrl(c.env),
+          }}
+        >
+          <div class="space-y-4">
+            <div class="p-4 rounded-2xl bg-slate-100 border border-slate-300 text-slate-800 space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-700 text-white uppercase tracking-wide">
+                  {lang === 'kn' ? 'ಸಂಗ್ರಹಿತ / ಅವಧಿ ಮುಗಿದ ಸೂಚನೆ' : 'Archived / Expired Notice'}
+                </span>
+                {post.publish_at && (
+                  <span class="text-xs text-slate-600">
+                    {lang === 'kn' ? 'ಪ್ರಕಟಣೆ:' : 'Published:'} {post.publish_at.slice(0, 10)}
+                  </span>
+                )}
+                {post.expire_at && (
+                  <span class="text-xs text-slate-600">
+                    · {lang === 'kn' ? 'ಅವಧಿ ಮುಕ್ತಾಯ:' : 'Expired:'} {post.expire_at.slice(0, 10)}
+                  </span>
+                )}
+              </div>
+              <p class="text-xs text-slate-600">
+                {lang === 'kn'
+                  ? 'ಈ ಸೂಚನೆಯ ಅವಧಿ ಮುಗಿದಿದೆ ಮತ್ತು ಇದನ್ನು ದಾಖಲೆಗಾಗಿ ಮಾತ್ರ ಸಂಗ್ರಹಿಸಲಾಗಿದೆ. ಇದರ ಅರ್ಜಿಗಳು ಅಥವಾ ದಿನಾಂಕಗಳು ಈಗ ಸಕ್ರಿಯವಾಗಿಲ್ಲ.'
+                  : 'This notice has expired and is preserved for reference only. Any earlier dates, deadlines, or actions in this notice are no longer active.'}
+              </p>
+            </div>
+            {isFallbackLocale && (
+              <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+                ಕನ್ನಡ ಅನುವಾದ ಇನ್ನೂ ಲಭ್ಯವಿಲ್ಲ — ಇಂಗ್ಲಿಷ್ ಮೂಲವನ್ನು ತೋರಿಸಲಾಗುತ್ತಿದೆ.
+              </div>
+            )}
+            <h1 class="font-heading text-3xl font-bold text-slate-800">{post.title}</h1>
+            <p class="text-slate-700 leading-relaxed">{post.excerpt}</p>
+            <div class="pt-3">
+              <a href={`/${lang}/notices`} class="inline-flex items-center px-4 py-2 rounded-xl bg-forest-900 text-white text-xs font-bold hover:bg-forest-800">
+                {lang === 'kn' ? 'ಪ್ರಸ್ತುತ ಸೂಚನೆಗಳನ್ನು ವೀಕ್ಷಿಸಿ' : 'View Active Notices'}
+              </a>
+            </div>
+          </div>
+        </PublicLayout>,
+        200,
+      );
+    }
     return c.text('Notice not found', 404);
   }
 

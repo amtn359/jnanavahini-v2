@@ -1,4 +1,4 @@
-// Canonical Read-Time Visibility, Freshness, Needs Attention & Inline FTS5 Sync
+// Canonical Read-Time Visibility, Freshness, Needs Attention, Ranking & Inline FTS5 Sync
 // All time checks accept an injectable `nowIso` clock for deterministic testing.
 
 export interface CanonicalNotice {
@@ -42,6 +42,9 @@ export interface CanonicalEvent {
   kn_tr_status?: string | null;
 }
 
+export type NoticeEffectiveStatus = 'draft' | 'scheduled' | 'published' | 'expired' | 'withdrawn';
+export type EventTemporalStatus = 'upcoming' | 'in_progress' | 'completed' | 'cancelled' | 'withdrawn' | 'draft';
+
 export function parseInstantMs(iso: string | null | undefined): number | null {
   if (!iso || !iso.trim()) return null;
   const s = iso.trim();
@@ -74,6 +77,16 @@ export function isNoticeWithdrawn(row: CanonicalNotice): boolean {
 }
 
 /**
+ * Notice is scheduled (approved/published workflow state with a future publish_at).
+ */
+export function isNoticeScheduled(row: CanonicalNotice, nowIso = new Date().toISOString()): boolean {
+  if (row.status !== 'published' || isNoticeWithdrawn(row)) return false;
+  const nowMs = Date.parse(nowIso);
+  const pubMs = parseStartInstantMs(row.publish_at);
+  return Number.isFinite(nowMs) && pubMs !== null && nowMs < pubMs;
+}
+
+/**
  * Notice is actively live iff:
  * - status === 'published' AND not withdrawn
  * - publish_at is null OR publish_at <= now (inclusive)
@@ -102,6 +115,45 @@ export function isNoticeExpired(row: CanonicalNotice, nowIso = new Date().toISOS
   return expMs !== null && Number.isFinite(nowMs) && nowMs >= expMs;
 }
 
+/**
+ * Canonical derived effective status for Notice Board badges, filters, and overview counts.
+ * Precedence: withdrawn > draft > scheduled > expired > published.
+ */
+export function getNoticeEffectiveStatus(
+  row: CanonicalNotice,
+  nowIso = new Date().toISOString(),
+): NoticeEffectiveStatus {
+  if (isNoticeWithdrawn(row)) return 'withdrawn';
+  if (row.status === 'draft' || row.status === 'in_review') return 'draft';
+  if (isNoticeScheduled(row, nowIso)) return 'scheduled';
+  if (isNoticeExpired(row, nowIso)) return 'expired';
+  return 'published';
+}
+
+/**
+ * Returns true iff a naturally expired notice previously had an effective public window
+ * and may be served on its canonical URL as an Archived / Expired record.
+ * Never exposes drafts, future-only, withdrawn, or never-live notices (expire_at <= publish_at).
+ */
+export function isNoticePubliclyArchived(
+  row: CanonicalNotice,
+  nowIso = new Date().toISOString(),
+): boolean {
+  if (isNoticeWithdrawn(row)) return false;
+  if (row.status !== 'published' && row.status !== 'archived') return false;
+  const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(nowMs)) return false;
+
+  const pubMs = parseStartInstantMs(row.publish_at);
+  if (pubMs !== null && nowMs < pubMs) return false;
+
+  const expMs = parseInstantMs(row.expire_at);
+  // If both publish_at and expire_at are set, the notice must have had a real positive live window
+  if (pubMs !== null && expMs !== null && expMs <= pubMs) return false;
+
+  return isNoticeExpired(row, nowIso);
+}
+
 export function isNoticeDeadlinePassed(row: CanonicalNotice, nowIso = new Date().toISOString()): boolean {
   const dlMs = parseInstantMs(row.deadline_at);
   const nowMs = Date.parse(nowIso);
@@ -118,7 +170,8 @@ export function isEventCancelled(row: CanonicalEvent): boolean {
 
 /**
  * Returns the effective end timestamp in UTC ISO:
- * uses ends_at if provided; otherwise end of the local IST event day (23:59:59+05:30).
+ * uses ends_at if provided; otherwise end of the local IST event day (next day 00:00:00+05:30 exclusive,
+ * or 23:59:59+05:30). Keeps exact boundary consistency for date-only and missing-end-time events.
  */
 export function effectiveEventEndIso(row: CanonicalEvent): string {
   if (row.ends_at && row.ends_at.trim()) {
@@ -141,6 +194,35 @@ export function computeCancelUntil(row: CanonicalEvent, cancelledAtIso: string):
   return new Date(target).toISOString();
 }
 
+/**
+ * Deterministic event temporal status using injected clock:
+ * - Withdrawal / Cancellation / Draft take precedence over inferred time status.
+ * - Before start: 'upcoming'
+ * - Start inclusive to end exclusive: 'in_progress'
+ * - End inclusive onwards: 'completed'
+ */
+export function getEventTemporalStatus(
+  row: CanonicalEvent,
+  nowIso = new Date().toISOString(),
+): EventTemporalStatus {
+  if (isEventWithdrawn(row)) return 'withdrawn';
+  if (isEventCancelled(row)) return 'cancelled';
+  if (row.status !== 'published') return 'draft';
+
+  const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(nowMs)) return 'completed';
+
+  const startMs = parseStartInstantMs(row.starts_at);
+  const endMs = Date.parse(effectiveEventEndIso(row));
+
+  if (Number.isFinite(endMs) && nowMs >= endMs) return 'completed';
+  if (startMs !== null && nowMs < startMs) return 'upcoming';
+  if (startMs !== null && nowMs >= startMs && (!Number.isFinite(endMs) || nowMs < endMs)) {
+    return 'in_progress';
+  }
+  return 'completed';
+}
+
 export function isEventUpcomingNow(row: CanonicalEvent, nowIso = new Date().toISOString()): boolean {
   if (row.status !== 'published' || isEventWithdrawn(row) || isEventCancelled(row)) return false;
   const nowMs = Date.parse(nowIso);
@@ -149,8 +231,8 @@ export function isEventUpcomingNow(row: CanonicalEvent, nowIso = new Date().toIS
   const pubMs = parseStartInstantMs(row.publish_at);
   if (pubMs !== null && nowMs < pubMs) return false;
 
-  const endMs = Date.parse(effectiveEventEndIso(row));
-  return Number.isFinite(endMs) && nowMs < endMs;
+  const st = getEventTemporalStatus(row, nowIso);
+  return st === 'upcoming' || st === 'in_progress';
 }
 
 export function isEventCancelBannerActive(row: CanonicalEvent, nowIso = new Date().toISOString()): boolean {
@@ -160,6 +242,90 @@ export function isEventCancelBannerActive(row: CanonicalEvent, nowIso = new Date
   const untilMs = Date.parse(untilIso);
   return Number.isFinite(nowMs) && Number.isFinite(untilMs) && nowMs <= untilMs;
 }
+
+// ---------------------------------------------------------------------------
+// Canonical Content-Type Detection & Ranking (FRESH-BUG-02)
+// ---------------------------------------------------------------------------
+
+export function normalizeTitleForMatch(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function detectRequestedContentType(query: string): 'post' | 'event' | null {
+  const q = query.toLowerCase();
+  const asksNotice = /\b(notice|notices|circular|circulars|announcement|announcements)\b|ಸೂಚನೆ|ಪ್ರಕಟಣೆ/.test(q);
+  const asksEvent = /\b(event|events|calendar|program|programme|schedule|upcoming)\b|ಕಾರ್ಯಕ್ರಮ|ಕ್ಯಾಲೆಂಡರ್/.test(q);
+  if (asksNotice && !asksEvent) return 'post';
+  if (asksEvent && !asksNotice) return 'event';
+  return null;
+}
+
+export interface CanonicalCandidate {
+  entityType: 'post' | 'event' | 'kb' | string;
+  entityId: string;
+  title: string;
+  altTitle?: string;
+  url: string;
+  snippet: string;
+  effectiveStatus?: string;
+  version?: number;
+}
+
+/**
+ * Ranks canonical candidates for a query:
+ * - Exact normalized title match (or query contains the full normalized title) in the requested type ranks highest.
+ * - If requestedType === 'post', strictly filters out 'event' candidates so an event is never substituted for a notice.
+ * - If requestedType === 'event', strictly filters out 'post' candidates when an event is explicitly requested.
+ */
+export function rankCanonicalCandidates<T extends CanonicalCandidate>(
+  candidates: T[],
+  query: string,
+  requestedType: 'post' | 'event' | null = detectRequestedContentType(query),
+): T[] {
+  const normQ = normalizeTitleForMatch(query);
+  const qTokens = new Set(normQ.split(' ').filter((w) => w.length >= 2));
+
+  const filtered = candidates.filter((c) => {
+    if (requestedType === 'post' && c.entityType === 'event') return false;
+    if (requestedType === 'event' && c.entityType === 'post') return false;
+    return true;
+  });
+
+  const score = (c: T): number => {
+    let s = 0;
+    if (requestedType && c.entityType === requestedType) s += 100;
+    const titles = [c.title, c.altTitle ?? ''].map(normalizeTitleForMatch).filter(Boolean);
+    for (const nt of titles) {
+      if (nt === normQ) {
+        s += 500;
+      } else if (nt.length >= 6 && normQ.includes(nt)) {
+        s += 350;
+      } else if (normQ.length >= 6 && nt.includes(normQ)) {
+        s += 250;
+      } else {
+        const tTokens = nt.split(' ').filter((w) => w.length >= 2);
+        let overlap = 0;
+        for (const tok of tTokens) {
+          if (qTokens.has(tok)) overlap += 1;
+        }
+        if (tTokens.length > 0) {
+          s += Math.round((overlap / tTokens.length) * 180) + overlap * 10;
+        }
+      }
+    }
+    return s;
+  };
+
+  return [...filtered].sort((a, b) => score(b) - score(a));
+}
+
+// ---------------------------------------------------------------------------
+// Deduplicated Needs Attention Queue
+// ---------------------------------------------------------------------------
 
 export interface AttentionItem {
   occurrenceKey: string;
@@ -189,7 +355,6 @@ export function computeAttentionQueue(input: {
 
   const pushUnique = (item: AttentionItem) => {
     if (seen.has(item.occurrenceKey)) return;
-    // Snoozes hide routine items only until snoozed_until; urgent items remain visible
     const snoozeUntil = input.snoozes[item.occurrenceKey];
     if (item.canSnooze && snoozeUntil) {
       const sMs = Date.parse(snoozeUntil);
@@ -205,7 +370,6 @@ export function computeAttentionQueue(input: {
     const label = p.en_title || p.slug || p.id;
     const owner = p.owner_label || 'Site Owner';
 
-    // 1. Draft / in_review notice with deadline within 72 hours -> Urgent
     const dlMs = parseInstantMs(p.deadline_at);
     if ((p.status === 'draft' || p.status === 'in_review') && dlMs !== null) {
       const hoursLeft = (dlMs - nowMs) / 3_600_000;
@@ -225,7 +389,6 @@ export function computeAttentionQueue(input: {
       }
     }
 
-    // 2. Active notice linked to cancelled, withdrawn, or missing event
     if (isNoticeActiveNow(p, nowIso) && p.linked_event_id) {
       const ev = eventById.get(p.linked_event_id);
       if (!ev || isEventWithdrawn(ev) || isEventCancelled(ev)) {
@@ -245,10 +408,8 @@ export function computeAttentionQueue(input: {
       }
     }
 
-    // 3. Published notice missing Kannada translation
     if (p.status === 'published' && !isNoticeExpired(p, nowIso)) {
-      const missingKn =
-        p.kn_tr_status === 'missing' || !p.kn_title || p.kn_title.trim() === '';
+      const missingKn = p.kn_tr_status === 'missing' || !p.kn_title || p.kn_title.trim() === '';
       if (missingKn) {
         pushUnique({
           occurrenceKey: `post:${p.id}:missing_kn:v${ver}`,
@@ -265,7 +426,6 @@ export function computeAttentionQueue(input: {
       }
     }
 
-    // 4. Published notice due for content review
     const revMs = parseStartInstantMs(p.review_at);
     if (isNoticeActiveNow(p, nowIso) && revMs !== null && nowMs >= revMs) {
       pushUnique({
@@ -308,7 +468,6 @@ export function computeAttentionQueue(input: {
     }
   }
 
-  // 5. Stale cron heartbeat (> 65 minutes old)
   if (input.lastCronAt) {
     const cronMs = Date.parse(input.lastCronAt);
     if (Number.isFinite(cronMs) && nowMs - cronMs > 65 * 60_000) {

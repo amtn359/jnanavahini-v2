@@ -9,10 +9,15 @@ import { searchContent, type SearchHit } from '../lib/search';
 import {
   type CanonicalEvent,
   type CanonicalNotice,
+  detectRequestedContentType,
+  getEventTemporalStatus,
   isEventCancelBannerActive,
   isEventCancelled,
   isEventWithdrawn,
   isNoticeActiveNow,
+  isNoticePubliclyArchived,
+  normalizeTitleForMatch,
+  rankCanonicalCandidates,
 } from '../lib/visibility';
 import {
   detectPolicyReply,
@@ -442,9 +447,12 @@ chatRoutes.post('/api/chat', async (c) => {
     });
   }
 
-  // 6. Retrieve FTS5 context + answer-time canonical validation + daily neuron cap (90% threshold)
-  const rawHits = c.env?.DB ? await searchContent(c.env.DB, retrievalQuery, lang, 6) : [];
-  const hits = await validateFtsHitsAgainstCanonical(c.env?.DB, rawHits, lang);
+  // 6. Retrieve FTS5 context + answer-time canonical revalidation + type-aware ranking
+  const nowIso = new Date().toISOString();
+  const requestedType = detectRequestedContentType(message);
+  const rawHits = c.env?.DB ? await searchContent(c.env.DB, retrievalQuery, lang, 8) : [];
+  const validatedHits = await validateFtsHitsAgainstCanonical(c.env?.DB, rawHits, lang, nowIso, message, requestedType);
+  const hits = validatedHits;
   let usedToday = 0;
   if (c.env?.DB) {
     const row = await c.env.DB.prepare('SELECT COALESCE(SUM(neurons_est), 0) AS total FROM ai_usage WHERE day_ist = ?')
@@ -492,95 +500,218 @@ chatRoutes.post('/api/chat', async (c) => {
     settings.get('livestream_title_en') ||
     '';
 
+  let noticesText = '';
   let eventsText = '';
   let resultsText = '';
+  let matchedNoticeLink: { label: string; url: string } | null = null;
+  let hasLiveEventsInContext = false;
+
   if (c.env?.DB) {
+    // 7a. Live Canonical Notices lookup (always fresh from D1, never stale FTS5)
     try {
-      const nowIso = new Date().toISOString();
-      type ChatEventRow = {
-        id?: string;
-        slug?: string;
-        status?: string;
-        starts_at: string;
-        ends_at: string | null;
-        location: string;
+      type ChatNoticeRow = {
+        id: string;
+        slug: string;
+        status: string;
         publish_at?: string | null;
-        cancelled_at?: string | null;
-        cancel_note_en?: string | null;
-        cancel_note_kn?: string | null;
-        cancel_until?: string | null;
+        expire_at?: string | null;
+        deadline_at?: string | null;
         withdrawn_at?: string | null;
+        version?: number | null;
         title: string;
-        description: string;
+        alt_title?: string | null;
+        excerpt: string;
       };
-      let evRows: ChatEventRow[] = [];
-      try {
-        evRows =
-          (
-            await c.env.DB.prepare(
-              `SELECT e.id, e.slug, e.status, e.starts_at, e.ends_at, e.location,
-                      e.publish_at, e.cancelled_at, e.cancel_note_en, e.cancel_note_kn,
-                      e.cancel_until, e.withdrawn_at,
-                      COALESCE(NULLIF(ei.title, ''), en.title) AS title,
-                      COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
-               FROM events e
-               LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-               LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
-               WHERE e.status = 'published'
-                 AND substr(e.starts_at, 1, 10) >= ?
-                 AND substr(e.starts_at, 1, 10) <= ?
-               ORDER BY e.starts_at ASC LIMIT 12`,
-            )
-              .bind(lang, shiftDaysIso(-7), shiftDaysIso(35))
-              .all<ChatEventRow>()
-          ).results ?? [];
-      } catch {
-        evRows =
-          (
-            await c.env.DB.prepare(
-              `SELECT e.starts_at, e.ends_at, e.location,
-                      COALESCE(NULLIF(ei.title, ''), en.title) AS title,
-                      COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
-               FROM events e
-               LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
-               LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
-               WHERE e.status = 'published'
-                 AND substr(e.starts_at, 1, 10) >= ?
-                 AND substr(e.starts_at, 1, 10) <= ?
-               ORDER BY e.starts_at ASC LIMIT 8`,
-            )
-              .bind(lang, shiftDaysIso(-7), shiftDaysIso(35))
-              .all<ChatEventRow>()
-          ).results ?? [];
-      }
-      const validEvRows = evRows.filter((ev) => {
-        const canonical = ev as unknown as CanonicalEvent;
-        if (isEventWithdrawn(canonical)) return false;
-        if (ev.publish_at && Date.parse(ev.publish_at) > Date.parse(nowIso)) return false;
-        if (isEventCancelled(canonical) && !isEventCancelBannerActive(canonical, nowIso)) return false;
-        return true;
+      const noticeRows =
+        (
+          await c.env.DB.prepare(
+            `SELECT p.id, p.slug, p.status, p.publish_at, p.expire_at, p.deadline_at,
+                    p.withdrawn_at, p.version,
+                    COALESCE(NULLIF(pi.title, ''), en.title) AS title,
+                    en.title AS alt_title,
+                    COALESCE(NULLIF(pi.excerpt, ''), en.excerpt, '') AS excerpt
+             FROM posts p
+             LEFT JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
+             LEFT JOIN posts_i18n en ON en.post_id = p.id AND en.lang = 'en'
+             WHERE p.status IN ('published', 'archived')
+             ORDER BY p.is_pinned DESC, p.updated_at DESC LIMIT 25`,
+          )
+            .bind(lang)
+            .all<ChatNoticeRow>()
+        ).results ?? [];
+
+      const activeNotices = noticeRows.filter((n) => isNoticeActiveNow(n as unknown as CanonicalNotice, nowIso));
+      const archivedNotices = noticeRows.filter(
+        (n) => !isNoticeActiveNow(n as unknown as CanonicalNotice, nowIso) && isNoticePubliclyArchived(n as unknown as CanonicalNotice, nowIso),
+      );
+
+      const noticeCandidates = [
+        ...activeNotices.map((n) => ({
+          entityType: 'post' as const,
+          entityId: n.id,
+          title: n.title,
+          altTitle: n.alt_title ?? undefined,
+          url: `/${lang}/notices/${n.slug}`,
+          snippet: n.excerpt.replace(/\s+/g, ' ').slice(0, 280),
+          effectiveStatus: 'ACTIVE',
+          version: Number(n.version ?? 1),
+          publishAt: n.publish_at ?? null,
+          expireAt: n.expire_at ?? null,
+        })),
+        ...archivedNotices.map((n) => ({
+          entityType: 'post' as const,
+          entityId: n.id,
+          title: n.title,
+          altTitle: n.alt_title ?? undefined,
+          url: `/${lang}/notices/${n.slug}`,
+          snippet: n.excerpt.replace(/\s+/g, ' ').slice(0, 280),
+          effectiveStatus: 'ARCHIVED / EXPIRED (NOT CURRENT)',
+          version: Number(n.version ?? 1),
+          publishAt: n.publish_at ?? null,
+          expireAt: n.expire_at ?? null,
+        })),
+      ];
+
+      const rankedNotices = rankCanonicalCandidates(noticeCandidates, message, 'post');
+      const normMsg = normalizeTitleForMatch(message);
+      const exactOrStrongNotice = rankedNotices.find((n) => {
+        const nt = normalizeTitleForMatch(n.title);
+        const nat = normalizeTitleForMatch(n.altTitle ?? '');
+        if ((nt && normMsg.includes(nt)) || (nat && normMsg.includes(nat))) return true;
+        const toks = nt.split(' ').filter((w) => w.length >= 4);
+        const matched = toks.filter((w) => normMsg.includes(w)).length;
+        return toks.length >= 2 && matched >= Math.min(3, toks.length);
       });
-      if (validEvRows.length > 0) {
-        eventsText =
-          'Campus Events (past 7 days & upcoming 35 days):\n' +
-          validEvRows
-            .slice(0, 8)
-            .map((ev) => {
-              const dt = formatEventDateTime(ev.starts_at, ev.ends_at);
-              const canonical = ev as unknown as CanonicalEvent;
-              if (isEventCancelled(canonical)) {
-                const note =
-                  (lang === 'kn' ? ev.cancel_note_kn || ev.cancel_note_en : ev.cancel_note_en || ev.cancel_note_kn) ||
-                  'Cancelled';
-                return `- [CANCELLED] ${dt}: ${ev.title} (${ev.location}) — Cancellation notice: ${note}`;
-              }
-              const desc = ev.description ? ` — ${ev.description.replace(/\s+/g, ' ').slice(0, 260)}` : '';
-              return `- ${dt}: ${ev.title} (${ev.location})${desc}`;
-            })
+
+      if (exactOrStrongNotice) {
+        matchedNoticeLink = { label: exactOrStrongNotice.title, url: exactOrStrongNotice.url };
+        noticesText =
+          `Verified Live Notice Match (Canonical D1 rev ${exactOrStrongNotice.version}):\n` +
+          `- [TYPE: NOTICE | STATUS: ${exactOrStrongNotice.effectiveStatus} | URL: ${exactOrStrongNotice.url}] ${exactOrStrongNotice.title}: ${exactOrStrongNotice.snippet}`;
+      } else if (requestedType === 'post') {
+        const activeSummary = activeNotices
+          .slice(0, 5)
+          .map((n) => `- [TYPE: NOTICE | STATUS: ACTIVE | URL: /${lang}/notices/${n.slug}] ${n.title}: ${n.excerpt.replace(/\s+/g, ' ').slice(0, 200)}`)
+          .join('\n');
+        noticesText =
+          `[NOTICE LOOKUP: If the user asked for a specific named notice that is NOT listed below, it is unavailable, withdrawn, or not yet published. Do NOT substitute any Event for a Notice and do NOT repeat withdrawn content from earlier chat history. Direct the user to /${lang}/notices.]\n` +
+          (activeSummary ? `Current Active Campus Notices:\n${activeSummary}` : 'Current Active Campus Notices: None.');
+      } else if (activeNotices.length > 0) {
+        noticesText =
+          'Current Active Campus Notices:\n' +
+          activeNotices
+            .slice(0, 4)
+            .map((n) => `- [TYPE: NOTICE | STATUS: ACTIVE | URL: /${lang}/notices/${n.slug}] ${n.title}: ${n.excerpt.replace(/\s+/g, ' ').slice(0, 180)}`)
             .join('\n');
       }
     } catch {
       // Non-fatal fallback
+    }
+
+    // 7b. Live Canonical Events lookup with deterministic temporal status (FRESH-BUG-01)
+    // Skip injecting unrelated events when the user explicitly requested a specific Notice
+    if (requestedType !== 'post') {
+      try {
+        type ChatEventRow = {
+          id?: string;
+          slug?: string;
+          status?: string;
+          starts_at: string;
+          ends_at: string | null;
+          location: string;
+          publish_at?: string | null;
+          cancelled_at?: string | null;
+          cancel_note_en?: string | null;
+          cancel_note_kn?: string | null;
+          cancel_until?: string | null;
+          withdrawn_at?: string | null;
+          title: string;
+          description: string;
+        };
+        let evRows: ChatEventRow[] = [];
+        try {
+          evRows =
+            (
+              await c.env.DB.prepare(
+                `SELECT e.id, e.slug, e.status, e.starts_at, e.ends_at, e.location,
+                        e.publish_at, e.cancelled_at, e.cancel_note_en, e.cancel_note_kn,
+                        e.cancel_until, e.withdrawn_at,
+                        COALESCE(NULLIF(ei.title, ''), en.title) AS title,
+                        COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
+                 FROM events e
+                 LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+                 LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+                 WHERE e.status = 'published'
+                   AND substr(e.starts_at, 1, 10) >= ?
+                   AND substr(e.starts_at, 1, 10) <= ?
+                 ORDER BY e.starts_at ASC LIMIT 16`,
+              )
+                .bind(lang, shiftDaysIso(-7), shiftDaysIso(35))
+                .all<ChatEventRow>()
+            ).results ?? [];
+        } catch {
+          evRows =
+            (
+              await c.env.DB.prepare(
+                `SELECT e.id, e.starts_at, e.ends_at, e.location,
+                        COALESCE(NULLIF(ei.title, ''), en.title) AS title,
+                        COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
+                 FROM events e
+                 LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+                 LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+                 WHERE e.status = 'published'
+                   AND substr(e.starts_at, 1, 10) >= ?
+                   AND substr(e.starts_at, 1, 10) <= ?
+                 ORDER BY e.starts_at ASC LIMIT 8`,
+              )
+                .bind(lang, shiftDaysIso(-7), shiftDaysIso(35))
+                .all<ChatEventRow>()
+            ).results ?? [];
+        }
+        const validEvRows = evRows.filter((ev) => {
+          const canonical = { ...ev, status: ev.status ?? 'published' } as unknown as CanonicalEvent;
+          if (isEventWithdrawn(canonical)) return false;
+          if (ev.publish_at && Date.parse(ev.publish_at) > Date.parse(nowIso)) return false;
+          if (isEventCancelled(canonical) && !isEventCancelBannerActive(canonical, nowIso)) return false;
+          return true;
+        });
+        if (validEvRows.length > 0) {
+          hasLiveEventsInContext = true;
+          const activeLines: string[] = [];
+          const completedLines: string[] = [];
+          for (const ev of validEvRows.slice(0, 12)) {
+            const dt = formatEventDateTime(ev.starts_at, ev.ends_at);
+            const canonical = { ...ev, status: ev.status ?? 'published' } as unknown as CanonicalEvent;
+            const st = getEventTemporalStatus(canonical, nowIso);
+            const evUrl = ev.id ? `/${lang}/events/${ev.id}` : `/${lang}/events`;
+            if (st === 'cancelled') {
+              const note =
+                (lang === 'kn' ? ev.cancel_note_kn || ev.cancel_note_en : ev.cancel_note_en || ev.cancel_note_kn) ||
+                'Cancelled';
+              activeLines.push(`- [TYPE: EVENT | STATUS: CANCELLED | URL: ${evUrl}] ${dt}: ${ev.title} (${ev.location}) — Cancellation notice: ${note}`);
+            } else if (st === 'completed') {
+              const desc = ev.description ? ` — ${ev.description.replace(/\s+/g, ' ').slice(0, 220)}` : '';
+              completedLines.push(`- [TYPE: EVENT | STATUS: COMPLETED | URL: ${evUrl}] ${dt}: ${ev.title} (${ev.location})${desc}`);
+            } else {
+              const label = st === 'in_progress' ? 'IN PROGRESS' : 'UPCOMING';
+              const desc = ev.description ? ` — ${ev.description.replace(/\s+/g, ' ').slice(0, 220)}` : '';
+              activeLines.push(`- [TYPE: EVENT | STATUS: ${label} | URL: ${evUrl}] ${dt}: ${ev.title} (${ev.location})${desc}`);
+            }
+          }
+          const sections: string[] = [`Verified Events Calendar Link: /${lang}/events`];
+          if (activeLines.length > 0) {
+            sections.push('Upcoming, In-Progress & Recently Cancelled Events:\n' + activeLines.join('\n'));
+          } else {
+            sections.push('Upcoming & In-Progress Events: None currently scheduled.');
+          }
+          if (completedLines.length > 0) {
+            sections.push('Recently Completed Events (HISTORY ONLY — NOT UPCOMING):\n' + completedLines.join('\n'));
+          }
+          eventsText = sections.join('\n\n');
+        }
+      } catch {
+        // Non-fatal fallback
+      }
     }
 
     try {
@@ -628,6 +759,7 @@ chatRoutes.post('/api/chat', async (c) => {
   const liveText = liveUrl ? `Active Event Livestream: ${liveTitle || 'Live Coverage'} — ${liveUrl}` : '';
 
   const contextText = [
+    noticesText,
     liveText,
     eventsText,
     resultsText,
@@ -639,7 +771,8 @@ chatRoutes.post('/api/chat', async (c) => {
 
   const systemPrompt = [
     `You are JnanaMitra, the official bilingual assistant for ${SITE_CONFIG.institution.nameEn} (Kalidasa Road, Koppa – 577126, Karnataka; Prabodhini Shishu Mandira started 1998; Nachiketha School founded May 23, 2002 with 7 students; Silver Jubilee 2002–2026).`,
-    `Today (IST): ${todayIst()}. Reply concisely and helpfully in ${lang === 'kn' ? 'Kannada' : 'English'}.`,
+    `Current IST Date & Time: ${formatNowIst(nowIso)}. Reply concisely and helpfully in ${lang === 'kn' ? 'Kannada' : 'English'}.`,
+    'CANONICAL FRESHNESS & TYPE RULES: (1) Live Context below ALWAYS overrides anything mentioned in earlier conversation history—never repeat withdrawn details or outdated markers/venues from earlier turns. (2) For events, trust the explicit [STATUS: UPCOMING / IN PROGRESS / COMPLETED / CANCELLED] tag verbatim: NEVER call a [STATUS: COMPLETED] event upcoming, and NEVER include completed events in an upcoming-events list. (3) Keep Notices and Events strictly separate: NEVER substitute an Event for a requested Notice or borrow an Event marker for a Notice. If a requested Notice is absent from Live Context, say no current public notice matches and point to the Notices page. (4) For an [ARCHIVED / EXPIRED] notice, clearly label it as archived/expired and NEVER present its deadline or CTA as active. (5) Whenever a verified URL (such as the Events Calendar or Notice link) is present in Live Context, NEVER claim the link is unavailable.',
     'STRICT GROUNDING RULES: Answer ONLY from the verified facts and live context below. NEVER invent fee amounts, minimum ages, safety/anti-ragging policies, student-teacher ratios, phone numbers, or emails. If a specific fact is not present below, warmly say you do not have that verified detail yet and invite the parent to call 8762564754 or ' +
       schoolPhone +
       ' (NEVER reply with just "Not provided." or "ಮಾಹಿತಿ ಇಲ್ಲ."). If the user asks a multi-part question, answer every part concisely using numbered points. Always refer to PU admissions as "PUC" (not "II PUC").',
@@ -672,7 +805,12 @@ chatRoutes.post('/api/chat', async (c) => {
           max_tokens: Math.min(AI_LIMITS.maxChatOutputTokens, 260),
         } as never,
         c.env.AI_GATEWAY_ID
-          ? { gateway: { id: c.env.AI_GATEWAY_ID, cacheTtl: AI_LIMITS.cacheTtlSeconds } }
+          ? {
+              gateway: {
+                id: c.env.AI_GATEWAY_ID,
+                ...(noticesText || hasLiveEventsInContext ? { skipCache: true } : { cacheTtl: AI_LIMITS.cacheTtlSeconds }),
+              },
+            }
           : undefined,
       )) as { response?: string };
       if (result?.response) {
@@ -692,12 +830,15 @@ chatRoutes.post('/api/chat', async (c) => {
 
   const fb = buildHelpfulFallback(lang);
   const finalAnswer = isTerseNotFound ? fb.answer : answer;
-  const actionLinks = isTerseNotFound
+  const baseActionLinks = isTerseNotFound
     ? fb.links
     : deriveActionLinks(message, lang, hits, videos.filter((v) => {
         const cap = `${v.caption_en} ${v.caption_kn}`.toLowerCase();
         return qLower.split(/\s+/).some((tok) => tok.length >= 4 && cap.includes(tok));
       }), liveUrl);
+  const actionLinks = matchedNoticeLink
+    ? [matchedNoticeLink, ...baseActionLinks.filter((l) => l.url !== matchedNoticeLink!.url)].slice(0, 4)
+    : baseActionLinks;
 
   const usageId = await logAiUsage(c.env?.DB, {
     modelId: usedModel,
@@ -727,24 +868,65 @@ chatRoutes.post('/api/chat/feedback', async (c) => {
   return c.json({ ok: true });
 });
 
+function formatNowIst(nowIso: string): string {
+  const ms = Date.parse(nowIso);
+  const ist = new Date((Number.isFinite(ms) ? ms : Date.now()) + 5.5 * 3600 * 1000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(ist.getUTCDate()).padStart(2, '0');
+  const hh24 = ist.getUTCHours();
+  const mm = String(ist.getUTCMinutes()).padStart(2, '0');
+  const ampm = hh24 >= 12 ? 'PM' : 'AM';
+  const hh12 = hh24 % 12 || 12;
+  return `${y}-${m}-${d} ${hh12}:${mm} ${ampm} IST`;
+}
+
 export async function validateFtsHitsAgainstCanonical(
   db: D1Database | undefined,
   hits: SearchHit[],
   lang: string,
   nowIso = new Date().toISOString(),
+  query = '',
+  requestedType: 'post' | 'event' | null = query ? detectRequestedContentType(query) : null,
 ): Promise<SearchHit[]> {
   if (!db || hits.length === 0) return hits;
   const out: SearchHit[] = [];
+
   for (const h of hits) {
     if (h.entityType === 'post') {
       try {
         const row = await db
-          .prepare('SELECT id, slug, status, publish_at, expire_at, withdrawn_at FROM posts WHERE id = ?')
-          .bind(h.entityId)
-          .first<CanonicalNotice>();
-        if (!row || !isNoticeActiveNow(row, nowIso)) continue;
+          .prepare(
+            `SELECT p.id, p.slug, p.status, p.publish_at, p.expire_at, p.withdrawn_at, p.version,
+                    COALESCE(NULLIF(pi.title, ''), en.title) AS title,
+                    COALESCE(NULLIF(pi.excerpt, ''), en.excerpt, '') AS excerpt
+             FROM posts p
+             LEFT JOIN posts_i18n pi ON pi.post_id = p.id AND pi.lang = ?
+             LEFT JOIN posts_i18n en ON en.post_id = p.id AND en.lang = 'en'
+             WHERE p.id = ?`,
+          )
+          .bind(lang, h.entityId)
+          .first<CanonicalNotice & { title?: string; excerpt?: string }>();
+        if (!row) continue;
+        if (isNoticeActiveNow(row, nowIso)) {
+          out.push({
+            ...h,
+            slug: row.slug || h.slug,
+            url: `/${lang}/notices/${row.slug || h.slug}`,
+            title: row.title || h.title,
+            snippet: `[TYPE: NOTICE | STATUS: ACTIVE] ${(row.excerpt || h.snippet).replace(/\s+/g, ' ').slice(0, 240)}`,
+          });
+        } else if (isNoticePubliclyArchived(row, nowIso)) {
+          out.push({
+            ...h,
+            slug: row.slug || h.slug,
+            url: `/${lang}/notices/${row.slug || h.slug}`,
+            title: row.title || h.title,
+            snippet: `[TYPE: NOTICE | STATUS: ARCHIVED / EXPIRED — NOT CURRENT] ${(row.excerpt || h.snippet).replace(/\s+/g, ' ').slice(0, 220)}`,
+          });
+        }
+        continue;
       } catch {
-        // Minimal schema without 0005 columns: verify at least published
         try {
           const row = await db
             .prepare("SELECT id FROM posts WHERE id = ? AND status = 'published'")
@@ -763,20 +945,42 @@ export async function validateFtsHitsAgainstCanonical(
       try {
         const row = await db
           .prepare(
-            'SELECT id, slug, starts_at, ends_at, status, publish_at, cancelled_at, cancel_note_en, cancel_note_kn, cancel_until, withdrawn_at FROM events WHERE id = ?',
+            `SELECT e.id, e.slug, e.starts_at, e.ends_at, e.location, e.status,
+                    e.publish_at, e.cancelled_at, e.cancel_note_en, e.cancel_note_kn,
+                    e.cancel_until, e.withdrawn_at, e.version,
+                    COALESCE(NULLIF(ei.title, ''), en.title) AS title,
+                    COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
+             FROM events e
+             LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+             LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+             WHERE e.id = ?`,
           )
-          .bind(h.entityId)
-          .first<CanonicalEvent>();
+          .bind(lang, h.entityId)
+          .first<CanonicalEvent & { title?: string; description?: string }>();
         if (!row || row.status !== 'published' || isEventWithdrawn(row)) continue;
         if (row.publish_at && Date.parse(row.publish_at) > Date.parse(nowIso)) continue;
-        if (isEventCancelled(row)) {
+        const st = getEventTemporalStatus(row, nowIso);
+        if (st === 'cancelled') {
           if (!isEventCancelBannerActive(row, nowIso)) continue;
           const note =
             (lang === 'kn' ? row.cancel_note_kn || row.cancel_note_en : row.cancel_note_en || row.cancel_note_kn) ||
             'Cancelled';
-          out.push({ ...h, snippet: `[CANCELLED: ${note}] ${h.snippet}` });
+          out.push({
+            ...h,
+            url: `/${lang}/events/${row.id}`,
+            title: row.title || h.title,
+            snippet: `[TYPE: EVENT | STATUS: CANCELLED: ${note}] ${row.location ? `Venue: ${row.location}. ` : ''}${(row.description || h.snippet).slice(0, 200)}`,
+          });
           continue;
         }
+        const statusTag = st === 'in_progress' ? 'IN PROGRESS' : st === 'upcoming' ? 'UPCOMING' : 'COMPLETED';
+        out.push({
+          ...h,
+          url: `/${lang}/events/${row.id}`,
+          title: row.title || h.title,
+          snippet: `[TYPE: EVENT | STATUS: ${statusTag}] ${row.location ? `Venue: ${row.location}. ` : ''}${(row.description || h.snippet).slice(0, 220)}`,
+        });
+        continue;
       } catch {
         // Minimal schema fallback
       }
@@ -786,5 +990,6 @@ export async function validateFtsHitsAgainstCanonical(
 
     out.push(h);
   }
-  return out;
+
+  return query ? rankCanonicalCandidates(out, query, requestedType) : out;
 }
