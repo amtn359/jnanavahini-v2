@@ -53,7 +53,7 @@
 			"ENABLE_PAID_FEATURES": "false",
 			"EMAIL_NOTIFICATIONS_ENABLED": "true",
 			"EMAIL_FROM": "noreply@jnanavahinikoppa.in",
-			"EMAIL_TEST_OVERRIDE": "your-test-gmail@gmail.com"
+			"EMAIL_TEST_OVERRIDE": "1ms19cs012@gmail.com"
 		},
 		"send_email": [
 		{
