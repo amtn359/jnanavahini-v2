@@ -882,7 +882,7 @@ chatRoutes.post('/api/chat', async (c) => {
             { role: 'user', content: message },
           ],
           temperature: 0.1,
-          max_tokens: Math.min(AI_LIMITS.maxChatOutputTokens, 260),
+          max_tokens: lang === 'kn' ? Math.max(AI_LIMITS.maxChatOutputTokens, 512) : Math.min(AI_LIMITS.maxChatOutputTokens, 360),
         } as never,
         c.env.AI_GATEWAY_ID
           ? {
