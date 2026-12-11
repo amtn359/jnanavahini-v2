@@ -1377,6 +1377,7 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
   const canPublish = hasPermission(session.user.role, 'content:publish');
   const msg = c.req.query('msg');
   const err = c.req.query('error');
+  const focusId = (c.req.query('focus') ?? '').trim();
   const todayIst = getIstDateString();
   let rows: Record<string, string>[] = [];
   try {
@@ -1411,9 +1412,14 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
     <AdminLayout title="Events & Calendar" session={session} activeNav="events">
       {msg && <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">{msg}</div>}
       {err && <div class="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">{err}</div>}
+      <div class="mb-3">
+        <a href="/admin" class="inline-flex items-center gap-1 text-xs font-semibold text-forest-800 hover:underline">
+          ← Back to Overview Workbench
+        </a>
+      </div>
       <h1 class="font-heading text-2xl font-bold text-forest-900 mb-5">Academic Calendar &amp; Events</h1>
 
-      <form method="post" action="/admin/events" data-event-form="1" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
+      <form id="create-event" method="post" action="/admin/events" data-event-form="1" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div>
@@ -1509,10 +1515,11 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                   : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800';
           return (
             <div
+              id={`event-${ev.id}`}
               data-list-item="events"
               data-search-text={`${ev.en_title || ''} ${ev.kn_title || ''} ${ev.location || ''} ${dateStr}`.toLowerCase()}
               data-when={isPast ? 'past' : 'upcoming'}
-              class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3"
+              class={focusId === ev.id ? 'p-4 rounded-2xl border-2 border-forest-700 bg-emerald-50/20 space-y-3' : 'p-4 rounded-2xl border border-slate-200 bg-white space-y-3'}
             >
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="min-w-0">
@@ -1576,9 +1583,20 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                   </form>
                 </details>
               )}
-              <details class="text-xs">
+              <details class="text-xs" open={focusId === ev.id}>
                 <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">✎ Edit Event</summary>
-                <form method="post" action={`/admin/events/${ev.id}/edit`} data-event-form="1" class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+                <form
+                  method="post"
+                  action={`/admin/events/${ev.id}/edit`}
+                  data-event-form="1"
+                  data-event-diff="1"
+                  data-orig-date={dateStr}
+                  data-orig-start={startTimeStr}
+                  data-orig-end={endTimeStr}
+                  data-orig-location={ev.location || ''}
+                  class="mt-3 pt-3 border-t border-slate-100 space-y-2.5"
+                >
+                  <div data-diff-box="1" class="hidden p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-[11px] font-medium" />
                   <input type="hidden" name="csrf_token" value={session.csrfToken} />
                   <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
                     <div>

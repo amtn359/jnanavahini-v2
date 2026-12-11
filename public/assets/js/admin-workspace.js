@@ -482,61 +482,37 @@
     }
   });
 
-  // 13. Auto-Compress Faculty/Leadership Profile Photos (400x400 @ 0.80 -> ~15-30 KB) & guard submit
+  // 13. Auto-Compress Faculty/Leadership Profile Photos (400x400 @ 0.80 -> ~15-30 KB)
   document.addEventListener('change', async function (e) {
     var input = e.target;
     if (!input || input.tagName !== 'INPUT' || input.type !== 'file' || input.name !== 'photo_file') return;
     var file = input.files && input.files[0];
-    if (!file) return;
-    if (input.dataset.compressing === '1') return;
-    input.dataset.compressing = '1';
-    var form = input.closest ? input.closest('form') : null;
-    var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
-    var origBtnText = submitBtn ? submitBtn.textContent : '';
-    var hint = input.parentElement && input.parentElement.querySelector('[data-photo-compress-hint]');
-    if (!hint && input.parentElement) {
-      hint = document.createElement('span');
-      hint.setAttribute('data-photo-compress-hint', '1');
-      hint.className = 'block text-[10px] font-semibold text-slate-500 mt-0.5';
-      input.parentElement.appendChild(hint);
-    }
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Compressing photo...';
-    }
-    if (hint) {
-      hint.className = 'block text-[10px] font-semibold text-slate-500 mt-0.5';
-      hint.textContent = 'Compressing...';
+    if (!file || !file.type || file.type.indexOf('image/') !== 0) return;
+    if (input.dataset.compressed === '1') {
+      input.dataset.compressed = '';
+      return;
     }
     try {
       var origKb = Math.max(1, Math.round(file.size / 1024));
       var blob = await compressImageToBlob(file, 400, 0.8);
       if (blob && blob.size < file.size && typeof DataTransfer !== 'undefined') {
         var dt = new DataTransfer();
-        var baseName = (file.name || 'portrait').replace(/\.[^.]+$/, '') || 'portrait';
+        var baseName = file.name.replace(/\.[^.]+$/, '') || 'portrait';
         dt.items.add(new File([blob], baseName + '.jpg', { type: 'image/jpeg' }));
-        
+        input.dataset.compressed = '1';
         input.files = dt.files;
         var newKb = Math.max(1, Math.round(blob.size / 1024));
-        if (hint) {
+        var hint = input.parentElement && input.parentElement.querySelector('[data-photo-compress-hint]');
+        if (!hint && input.parentElement) {
+          hint = document.createElement('span');
+          hint.setAttribute('data-photo-compress-hint', '1');
           hint.className = 'block text-[10px] font-semibold text-emerald-700 mt-0.5';
-          hint.textContent = 'Compressed: ' + origKb + ' KB → ' + newKb + ' KB';
+          input.parentElement.appendChild(hint);
         }
-      } else if (hint) {
-        hint.className = 'block text-[10px] font-semibold text-emerald-700 mt-0.5';
-        hint.textContent = 'Ready: ' + origKb + ' KB';
+        if (hint) hint.textContent = 'Compressed: ' + origKb + ' KB → ' + newKb + ' KB';
       }
-    } catch (err) {
-      if (hint) {
-        hint.className = 'block text-[10px] font-semibold text-amber-700 mt-0.5';
-        hint.textContent = 'Could not compress in browser — please use JPG, PNG, or WebP.';
-      }
-    } finally {
-      input.dataset.compressing = '';
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = origBtnText;
-      }
+    } catch {
+      // Fall back to original file if browser cannot decode
     }
   });
 
@@ -557,4 +533,152 @@
     e.preventDefault();
     e.returnValue = '';
   });
+
+  // -------------------------------------------------------------------------
+  // Staff Admin Usability: Live Bilingual Notice Preview, Event Diff & Guards
+  // -------------------------------------------------------------------------
+  var noticeForm = document.querySelector('[data-notice-form="1"]');
+  if (noticeForm) {
+    var enTitleEl = noticeForm.querySelector('#notice-en-title');
+    var knTitleEl = noticeForm.querySelector('#notice-kn-title');
+    var enBodyEl = noticeForm.querySelector('#notice-en-body');
+    var knBodyEl = noticeForm.querySelector('#notice-kn-body');
+    var pubAtEl = noticeForm.querySelector('#notice-publish-at');
+    var expAtEl = noticeForm.querySelector('#notice-expire-at');
+    var revAtEl = noticeForm.querySelector('#notice-review-at');
+    var statusEl = noticeForm.querySelector('#notice-status');
+    var submitBtn = noticeForm.querySelector('#notice-submit-btn');
+    var badgeEl = document.getElementById('notice-preview-badge');
+    var summaryEl = document.getElementById('notice-result-summary');
+    var knWarnEl = document.getElementById('notice-kn-warning');
+    var prevEnT = document.getElementById('preview-en-title');
+    var prevEnB = document.getElementById('preview-en-body');
+    var prevKnT = document.getElementById('preview-kn-title');
+    var prevKnB = document.getElementById('preview-kn-body');
+
+    function todayIstLocal() {
+      var d = new Date(Date.now() + 5.5 * 3600 * 1000);
+      return d.toISOString().slice(0, 10);
+    }
+
+    function updateNoticePreview() {
+      var enT = (enTitleEl && enTitleEl.value || '').trim();
+      var knT = (knTitleEl && knTitleEl.value || '').trim();
+      var enB = (enBodyEl && enBodyEl.value || '').trim();
+      var knB = (knBodyEl && knBodyEl.value || '').trim();
+      var pubAt = (pubAtEl && pubAtEl.value || '').trim();
+      var expAt = (expAtEl && expAtEl.value || '').trim();
+      var revAt = (revAtEl && revAtEl.value || '').trim();
+      var st = (statusEl && statusEl.value) || 'draft';
+      var isFuture = Boolean(pubAt && pubAt > todayIstLocal());
+
+      if (prevEnT) prevEnT.textContent = enT || '(Enter English title)';
+      if (prevEnB) prevEnB.textContent = enB || '(Enter English details)';
+      if (prevKnT) prevKnT.textContent = knT || enT || '(ಕನ್ನಡ ಶೀರ್ಷಿಕೆ)';
+      if (prevKnB) prevKnB.textContent = knB || enB || '(ಕನ್ನಡ ವಿವರ)';
+      if (knWarnEl) knWarnEl.classList.toggle('hidden', Boolean(knT) || !enT);
+
+      if (st === 'draft') {
+        if (badgeEl) {
+          badgeEl.textContent = 'Draft Preview';
+          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-900';
+        }
+        if (submitBtn) submitBtn.textContent = 'Save Draft';
+        if (summaryEl) summaryEl.textContent = 'Saved as Draft — not visible on the public site until published.';
+      } else if (isFuture) {
+        if (badgeEl) {
+          badgeEl.textContent = 'Scheduled Preview';
+          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-100 text-sky-900';
+        }
+        if (submitBtn) submitBtn.textContent = 'Schedule for ' + pubAt;
+        if (summaryEl) {
+          var s = 'This notice will appear on ' + pubAt + ' (IST)';
+          s += expAt ? ', stay active through ' + expAt + ', and then remain in the archive.' : ' and stay active until expired or withdrawn.';
+          if (revAt) s += ' Review reminder on ' + revAt + ' (does not hide the notice).';
+          summaryEl.textContent = s;
+        }
+      } else {
+        if (badgeEl) {
+          badgeEl.textContent = 'Publish Preview';
+          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-900';
+        }
+        if (submitBtn) submitBtn.textContent = 'Publish Now';
+        if (summaryEl) {
+          var p = 'This notice will go live immediately';
+          p += expAt ? ', stay active through ' + expAt + ' (IST), and then remain in the archive.' : ' on the homepage and Notice Board.';
+          if (revAt) p += ' Review reminder on ' + revAt + ' (does not hide the notice).';
+          summaryEl.textContent = p;
+        }
+      }
+    }
+
+    ['input', 'change'].forEach(function (evName) {
+      noticeForm.addEventListener(evName, updateNoticePreview);
+    });
+    updateNoticePreview();
+
+    // Mobile EN / KN preview toggle
+    var langBtns = noticeForm.querySelectorAll('[data-preview-lang]');
+    langBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var target = btn.getAttribute('data-preview-lang');
+        langBtns.forEach(function (b) {
+          var active = b.getAttribute('data-preview-lang') === target;
+          b.className = active
+            ? 'px-2.5 py-1 rounded-lg bg-forest-900 text-white font-semibold cursor-pointer'
+            : 'px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold cursor-pointer';
+        });
+        noticeForm.querySelectorAll('[data-preview-pane]').forEach(function (pane) {
+          pane.classList.toggle('hidden', pane.getAttribute('data-preview-pane') !== target);
+        });
+      });
+    });
+
+    // Double-submit guard
+    noticeForm.addEventListener('submit', function () {
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Saving...';
+      }
+    });
+  }
+
+  // Event Edit Current vs. Proposed Changes Diff
+  document.querySelectorAll('[data-event-diff="1"]').forEach(function (form) {
+    var diffBox = form.querySelector('[data-diff-box="1"]');
+    if (!diffBox) return;
+    var origDate = form.getAttribute('data-orig-date') || '';
+    var origStart = form.getAttribute('data-orig-start') || '';
+    var origEnd = form.getAttribute('data-orig-end') || '';
+    var origLoc = form.getAttribute('data-orig-location') || '';
+
+    function updateDiff() {
+      var d = (form.querySelector('[name="start_date"]') || {}).value || '';
+      var s = (form.querySelector('[name="start_time"]') || {}).value || '';
+      var e = (form.querySelector('[name="end_time"]') || {}).value || '';
+      var loc = ((form.querySelector('[name="location"]') || {}).value || '').trim();
+      var changes = [];
+      if (d !== origDate) changes.push('Date: ' + (origDate || '—') + ' → ' + (d || '—'));
+      if (s !== origStart) changes.push('Start: ' + (origStart || '—') + ' → ' + (s || '—'));
+      if (e !== origEnd) changes.push('End: ' + (origEnd || '—') + ' → ' + (e || '—'));
+      if (loc !== origLoc) changes.push('Venue: ' + (origLoc || '—') + ' → ' + (loc || '—'));
+      if (changes.length > 0) {
+        diffBox.textContent = 'Proposed public changes: ' + changes.join(' · ');
+        diffBox.classList.remove('hidden');
+      } else {
+        diffBox.classList.add('hidden');
+      }
+    }
+    form.addEventListener('input', updateDiff);
+    form.addEventListener('change', updateDiff);
+  });
+
+  // Smooth scroll to focused record (?focus=...)
+  if (window.location.hash && (window.location.hash.indexOf('#notice-') === 0 || window.location.hash.indexOf('#event-') === 0)) {
+    var el = document.querySelector(window.location.hash);
+    if (el && el.scrollIntoView) {
+      setTimeout(function () { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 100);
+    }
+  }
+
 })();

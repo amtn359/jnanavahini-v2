@@ -517,7 +517,7 @@ export function computeAttentionQueue(input: {
           owner,
           dueDate: p.deadline_at ?? null,
           actionLabel: 'Review notice',
-          actionHref: '/admin/notices',
+          actionHref: `/admin/notices?focus=${encodeURIComponent(p.id)}#notice-${encodeURIComponent(p.id)}`,
           canSnooze: false,
         });
       }
@@ -536,7 +536,7 @@ export function computeAttentionQueue(input: {
           owner,
           dueDate: null,
           actionLabel: 'Review linked notice',
-          actionHref: '/admin/notices',
+          actionHref: `/admin/notices?focus=${encodeURIComponent(p.id)}#notice-${encodeURIComponent(p.id)}`,
           canSnooze: false,
         });
       }
@@ -550,11 +550,11 @@ export function computeAttentionQueue(input: {
           severity: 'routine',
           category: 'translation',
           title: label,
-          reason: 'Published notice is missing reviewed Kannada translation',
+          reason: 'Kannada translation needs review',
           owner,
           dueDate: null,
           actionLabel: 'Complete translation',
-          actionHref: '/admin/notices',
+          actionHref: `/admin/notices?focus=${encodeURIComponent(p.id)}#notice-${encodeURIComponent(p.id)}`,
           canSnooze: true,
         });
       }
@@ -567,11 +567,11 @@ export function computeAttentionQueue(input: {
         severity: 'routine',
         category: 'review',
         title: label,
-        reason: `Scheduled content review due (${p.review_at})`,
+        reason: `Review overdue (due ${p.review_at})`,
         owner,
         dueDate: p.review_at ?? null,
         actionLabel: 'Reconfirm or edit',
-        actionHref: '/admin/notices',
+        actionHref: `/admin/notices?focus=${encodeURIComponent(p.id)}#notice-${encodeURIComponent(p.id)}`,
         canSnooze: true,
       });
     }
@@ -591,11 +591,11 @@ export function computeAttentionQueue(input: {
           severity: 'routine',
           category: 'translation',
           title: label,
-          reason: 'Upcoming event is missing reviewed Kannada translation',
+          reason: 'Kannada translation needs review',
           owner,
           dueDate: e.starts_at.slice(0, 10),
           actionLabel: 'Complete translation',
-          actionHref: '/admin/events',
+          actionHref: `/admin/events?focus=${encodeURIComponent(e.id)}#event-${encodeURIComponent(e.id)}`,
           canSnooze: true,
         });
       }

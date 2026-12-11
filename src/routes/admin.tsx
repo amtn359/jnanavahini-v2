@@ -2,13 +2,15 @@ import { Hono } from 'hono';
 import type { Env } from '../env';
 import type { AuthVariables } from '../middleware/session';
 import { requirePermission } from '../middleware/require-role';
-import { hasPermission } from '../lib/auth/rbac';
+import { canViewAuditEntry, hasPermission } from '../lib/auth/rbac';
 import {
   type AttentionItem,
   type CanonicalEvent,
   type CanonicalNotice,
   computeAttentionQueue,
+  getEventTemporalStatus,
   getNoticeEffectiveStatus,
+  isEventUpcomingNow,
   isNoticeActiveNow,
   syncEntityToFts5,
 } from '../lib/visibility';
@@ -261,9 +263,14 @@ adminRoutes.get('/', async (c) => {
         db.prepare("SELECT key, value FROM settings WHERE key IN ('stat_students', 'stat_teaching_staff', 'stat_support_staff')").all<{ key: string; value: string }>(),
         db
           .prepare(
-            `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, u.email
-             FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
-             ORDER BY a.created_at DESC LIMIT 12`,
+            session.user.role === 'owner'
+              ? `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, u.email, u.role AS actor_role
+                 FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
+                 ORDER BY a.created_at DESC LIMIT 12`
+              : `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, u.email, u.role AS actor_role
+                 FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
+                 WHERE (u.role IS NULL OR u.role != 'owner')
+                 ORDER BY a.created_at DESC LIMIT 12`,
           )
           .all<Record<string, string>>(),
       ])
@@ -273,31 +280,53 @@ adminRoutes.get('/', async (c) => {
   const studentCount = settingsMap.get('stat_students') ?? '742+';
   const staffSummary = `${settingsMap.get('stat_teaching_staff') ?? '42'} + ${settingsMap.get('stat_support_staff') ?? '14'}`;
 
+  const canDraft = hasPermission(session.user.role, 'content:draft');
+  const canPublish = hasPermission(session.user.role, 'content:publish');
+  const canCrm = hasPermission(session.user.role, 'crm:read');
+  const canSettings = hasPermission(session.user.role, 'settings:manage');
+  const canUsers = hasPermission(session.user.role, 'users:manage_editors');
+  const nowIsoOv = new Date().toISOString();
+
   let attentionItems: AttentionItem[] = [];
+  let attentionError = false;
   let activeNoticesCount: number | null = null;
-  if (db) {
+  let scheduledNotices: Array<CanonicalNotice & { updated_at?: string }> = [];
+  let upcomingEvents: Array<CanonicalEvent & { updated_at?: string }> = [];
+  let recentItems: Array<{
+    kind: 'notice' | 'event';
+    id: string;
+    title: string;
+    status: string;
+    updatedAt: string;
+    editHref: string;
+    publicHref: string | null;
+  }> = [];
+
+  if (db && canDraft) {
     try {
       const [attPosts, attEvents, snoozeRows, cronRow] = await Promise.all([
         db
           .prepare(
             `SELECT p.id, p.slug, p.type, p.status, p.publish_at, p.expire_at, p.deadline_at,
-                    p.review_at, p.linked_event_id, p.audience, p.owner_label, p.withdrawn_at, p.version,
+                    p.review_at, p.linked_event_id, p.audience, p.owner_label, p.withdrawn_at, p.version, p.updated_at,
                     en.title AS en_title, kn.title AS kn_title, kn.tr_status AS kn_tr_status
              FROM posts p
              LEFT JOIN posts_i18n en ON en.post_id = p.id AND en.lang = 'en'
-             LEFT JOIN posts_i18n kn ON kn.post_id = p.id AND kn.lang = 'kn'`,
+             LEFT JOIN posts_i18n kn ON kn.post_id = p.id AND kn.lang = 'kn'
+             ORDER BY p.updated_at DESC`,
           )
-          .all<CanonicalNotice>(),
+          .all<CanonicalNotice & { updated_at?: string }>(),
         db
           .prepare(
             `SELECT e.id, e.slug, e.starts_at, e.ends_at, e.location, e.status, e.publish_at,
-                    e.audience, e.owner_label, e.cancelled_at, e.cancel_until, e.withdrawn_at, e.version,
+                    e.audience, e.owner_label, e.cancelled_at, e.cancel_until, e.withdrawn_at, e.version, e.updated_at,
                     en.title AS en_title, kn.title AS kn_title, kn.tr_status AS kn_tr_status
              FROM events e
              LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
-             LEFT JOIN events_i18n kn ON kn.event_id = e.id AND kn.lang = 'kn'`,
+             LEFT JOIN events_i18n kn ON kn.event_id = e.id AND kn.lang = 'kn'
+             ORDER BY e.starts_at ASC`,
           )
-          .all<CanonicalEvent>(),
+          .all<CanonicalEvent & { updated_at?: string }>(),
         db.prepare('SELECT occurrence_key, snoozed_until FROM attention_snoozes').all<{ occurrence_key: string; snoozed_until: string }>(),
         db.prepare("SELECT value FROM settings WHERE key = 'last_cron_at'").first<{ value: string }>(),
       ]);
@@ -305,114 +334,331 @@ adminRoutes.get('/', async (c) => {
       for (const s of snoozeRows.results ?? []) {
         snoozes[s.occurrence_key] = s.snoozed_until;
       }
-      const nowIsoOv = new Date().toISOString();
       const loadedPosts = attPosts.results ?? [];
+      const loadedEvents = attEvents.results ?? [];
       activeNoticesCount = loadedPosts.filter((p) => isNoticeActiveNow(p, nowIsoOv)).length;
+      scheduledNotices = loadedPosts
+        .filter((p) => getNoticeEffectiveStatus(p, nowIsoOv) === 'scheduled')
+        .sort((a, b) => String(a.publish_at ?? '').localeCompare(String(b.publish_at ?? '')))
+        .slice(0, 5);
+      upcomingEvents = loadedEvents
+        .filter((e) => isEventUpcomingNow(e, nowIsoOv))
+        .slice(0, 5);
+
+      const mergedRecent = [
+        ...loadedPosts.slice(0, 6).map((p) => {
+          const eff = getNoticeEffectiveStatus(p, nowIsoOv);
+          const isPublic = eff === 'published' || eff === 'expired';
+          return {
+            kind: 'notice' as const,
+            id: p.id,
+            title: p.en_title || p.slug,
+            status: eff,
+            updatedAt: p.updated_at || p.publish_at || '',
+            editHref: `/admin/notices?focus=${encodeURIComponent(p.id)}#notice-${encodeURIComponent(p.id)}`,
+            publicHref: isPublic ? `/en/notices/${p.slug}` : null,
+          };
+        }),
+        ...loadedEvents.slice(0, 6).map((e) => {
+          const st = getEventTemporalStatus(e, nowIsoOv);
+          const isPublic = st === 'upcoming' || st === 'in_progress' || st === 'completed' || st === 'cancelled';
+          return {
+            kind: 'event' as const,
+            id: e.id,
+            title: e.en_title || e.slug,
+            status: st,
+            updatedAt: e.updated_at || e.starts_at || '',
+            editHref: `/admin/events?focus=${encodeURIComponent(e.id)}#event-${encodeURIComponent(e.id)}`,
+            publicHref: isPublic ? `/en/events/${e.id}` : null,
+          };
+        }),
+      ];
+      recentItems = mergedRecent.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6);
+
       attentionItems = computeAttentionQueue({
         posts: loadedPosts,
-        events: attEvents.results ?? [],
+        events: loadedEvents,
         lastCronAt: cronRow?.value ?? null,
         snoozes,
         nowIso: nowIsoOv,
       });
     } catch {
+      attentionError = true;
       attentionItems = [];
     }
   }
 
+  const visibleAuditRows = (auditRows?.results ?? []).filter((r) =>
+    canViewAuditEntry(session.user.role, r.actor_role),
+  );
+  const crmAlertsCount = canCrm
+    ? (openMsgsRow?.c ?? 0) + (photoRemovalRow?.c ?? 0) + (newLeadsRow?.c ?? 0)
+    : 0;
+  const mediaAlertsCount = canDraft ? (pendingMediaRow?.c ?? 0) : 0;
+  const totalAttentionCount = attentionItems.length + crmAlertsCount + mediaAlertsCount;
+
   return c.html(
-    <AdminLayout title="Overview & Audit" session={session} activeNav="overview">
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+    <AdminLayout title="Overview Workbench" session={session} activeNav="overview">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h1 class="font-heading text-2xl font-bold text-forest-900">Campus Overview</h1>
-          <p class="text-xs text-slate-500 mt-0.5">Live metrics powered by Cloudflare D1 &amp; R2</p>
+          <h1 class="font-heading text-2xl font-bold text-forest-900">Daily Staff Workbench</h1>
+          <p class="text-xs text-slate-500 mt-0.5">What needs attention today, what is going live next, and quick actions for your role</p>
         </div>
-        <a
-          href="/admin/analytics"
-          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 text-forest-900 border border-emerald-200 text-xs font-semibold hover:bg-emerald-100 transition-colors"
-        >
-          View Usage &amp; AI Analytics →
-        </a>
+        {canSettings && (
+          <a
+            href="/admin/analytics"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 text-forest-900 border border-emerald-200 text-xs font-semibold hover:bg-emerald-100 transition-colors"
+          >
+            Usage &amp; AI Analytics →
+          </a>
+        )}
       </div>
 
-      {/* Needs Attention Strip */}
-      {((openMsgsRow?.c ?? 0) > 0 || (photoRemovalRow?.c ?? 0) > 0 || (newLeadsRow?.c ?? 0) > 0 || (pendingMediaRow?.c ?? 0) > 0) && (
-        <div class="mb-5 p-4 rounded-2xl bg-amber-50/90 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
-          <div class="text-xs font-bold text-amber-950 uppercase tracking-wider">Needs Attention</div>
-          <div class="flex flex-wrap items-center gap-2 text-xs">
-            {(photoRemovalRow?.c ?? 0) > 0 && (
-              <a href="/admin/messages" class="px-3 py-1.5 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700">
-                ⚠ {photoRemovalRow?.c} Photo-Removal Request{(photoRemovalRow?.c ?? 0) === 1 ? '' : 's'}
-              </a>
+      {/* 1. Needs Attention (Always First — Distinct Error, Empty, and Active States) */}
+      <section aria-labelledby="needs-attention-heading" class="mb-6">
+        {attentionError ? (
+          <div class="p-4 rounded-2xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 id="needs-attention-heading" class="text-xs font-bold text-red-900 uppercase tracking-wider">
+                Couldn’t load Needs Attention
+              </h2>
+              <p class="text-xs text-red-800 mt-0.5">The freshness queue could not be loaded right now. Retry to check for overdue tasks.</p>
+            </div>
+            <a href="/admin" class="px-3.5 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-semibold">
+              Retry
+            </a>
+          </div>
+        ) : totalAttentionCount === 0 ? (
+          <div class="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+              <span class="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">✓</span>
+              <div>
+                <h2 id="needs-attention-heading" class="text-sm font-bold text-emerald-950">You’re caught up</h2>
+                <p class="text-xs text-emerald-800">No overdue reviews, missing translations, or urgent alerts in your scope right now.</p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div class="p-4 rounded-2xl bg-white border border-amber-200 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="needs-attention-heading" class="text-xs font-bold text-amber-950 uppercase tracking-wider">
+                Needs Attention ({attentionItems.length + (canCrm ? (photoRemovalRow?.c ? 1 : 0) + (openMsgsRow?.c ? 1 : 0) + (newLeadsRow?.c ? 1 : 0) : 0) + (mediaAlertsCount > 0 ? 1 : 0)})
+              </h2>
+              <span class="text-[11px] text-slate-500">Urgent items first · Deduplicated</span>
+            </div>
+
+            {(crmAlertsCount > 0 || mediaAlertsCount > 0) && (
+              <div class="flex flex-wrap items-center gap-2 text-xs pb-2 border-b border-slate-100">
+                {canCrm && (photoRemovalRow?.c ?? 0) > 0 && (
+                  <a href="/admin/messages" class="px-3 py-1.5 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700">
+                    ⚠ {photoRemovalRow?.c} Photo-Removal Request{(photoRemovalRow?.c ?? 0) === 1 ? '' : 's'}
+                  </a>
+                )}
+                {canCrm && (openMsgsRow?.c ?? 0) > 0 && (
+                  <a href="/admin/messages" class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
+                    {openMsgsRow?.c} Open Contact Message{(openMsgsRow?.c ?? 0) === 1 ? '' : 's'}
+                  </a>
+                )}
+                {canCrm && (newLeadsRow?.c ?? 0) > 0 && (
+                  <a href="/admin/leads?stage=new" class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
+                    {newLeadsRow?.c} New Admission Enquir{(newLeadsRow?.c ?? 0) === 1 ? 'y' : 'ies'}
+                  </a>
+                )}
+                {canDraft && (pendingMediaRow?.c ?? 0) > 0 && (
+                  <a href="/admin/media" class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
+                    {pendingMediaRow?.c} Photo{(pendingMediaRow?.c ?? 0) === 1 ? '' : 's'} Pending Consent
+                  </a>
+                )}
+              </div>
             )}
-            {(openMsgsRow?.c ?? 0) > 0 && (
-              <a href="/admin/messages" class="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
-                {openMsgsRow?.c} Open Contact Message{(openMsgsRow?.c ?? 0) === 1 ? '' : 's'}
-              </a>
+
+            {attentionItems.length > 0 && (
+              <div class="divide-y divide-slate-100">
+                {attentionItems.slice(0, 8).map((item) => (
+                  <div class="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span
+                          class={
+                            item.severity === 'urgent'
+                              ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white uppercase'
+                              : item.severity === 'operational'
+                                ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-forest-950 uppercase'
+                                : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700 uppercase'
+                          }
+                        >
+                          {item.severity}
+                        </span>
+                        <span class="text-xs font-bold text-slate-900">{item.title}</span>
+                        <span class="text-[11px] text-slate-500">· {item.owner}</span>
+                        {item.dueDate && <span class="text-[11px] font-semibold text-amber-800">· Due {item.dueDate.slice(0, 10)}</span>}
+                      </div>
+                      <p class="text-xs text-slate-600 mt-0.5">{item.reason}</p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <a
+                        href={item.actionHref}
+                        class="px-3 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-[11px] font-semibold"
+                      >
+                        {item.actionLabel}
+                      </a>
+                      {item.canSnooze && (
+                        <form method="post" action="/admin/attention/snooze" class="m-0">
+                          <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                          <input type="hidden" name="occurrence_key" value={item.occurrenceKey} />
+                          <button
+                            type="submit"
+                            class="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Snooze 7d
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-            {(newLeadsRow?.c ?? 0) > 0 && (
-              <a href="/admin/leads?stage=new" class="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
-                {newLeadsRow?.c} New Admission Enquir{(newLeadsRow?.c ?? 0) === 1 ? 'y' : 'ies'}
-              </a>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Quick Create Actions (Permission-Scoped) */}
+      <div class="flex flex-wrap gap-2.5 mb-6">
+        {canDraft && (
+          <a href="/admin/notices#create-notice" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold transition-colors">
+            {canPublish ? '+ New Notice' : '+ New Notice Draft'}
+          </a>
+        )}
+        {canDraft && (
+          <a href="/admin/events#create-event" class="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-forest-900 border border-emerald-200 text-xs font-semibold transition-colors">
+            {canPublish ? '+ New Event' : '+ New Event Draft'}
+          </a>
+        )}
+        {canDraft && (
+          <a href="/admin/media" class="px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-forest-950 text-xs font-bold transition-colors">
+            + Upload Photos &amp; Videos
+          </a>
+        )}
+        {canCrm && (
+          <a href="/admin/leads" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
+            Open Admissions CRM
+          </a>
+        )}
+        {canCrm && (
+          <a href="/admin/messages" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
+            Open Messages
+          </a>
+        )}
+        {canUsers && (
+          <a href="/admin/users" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
+            Manage Staff Users
+          </a>
+        )}
+      </div>
+
+      {/* 3. Upcoming Publications & Upcoming Events (Content Staff Workbench) */}
+      {canDraft && (
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+          <div class="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+            <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h2 class="text-xs font-bold uppercase tracking-wider text-slate-700">Upcoming Scheduled Notices</h2>
+              <a href="/admin/notices" class="text-[11px] font-semibold text-forest-800 hover:underline">All Notices →</a>
+            </div>
+            {scheduledNotices.length === 0 ? (
+              <div class="p-5 text-xs text-slate-500">No scheduled notices.</div>
+            ) : (
+              <div class="divide-y divide-slate-100">
+                {scheduledNotices.map((n) => (
+                  <div class="px-4 py-3 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="text-xs font-bold text-slate-900 truncate">{n.en_title || n.slug}</div>
+                      <div class="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
+                        <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-900">Scheduled</span>
+                        <span>Goes live {(n.publish_at || '').slice(0, 10)} (IST)</span>
+                      </div>
+                    </div>
+                    <a
+                      href={`/admin/notices?focus=${encodeURIComponent(n.id)}#notice-${encodeURIComponent(n.id)}`}
+                      class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-forest-900 shrink-0"
+                    >
+                      Edit
+                    </a>
+                  </div>
+                ))}
+              </div>
             )}
-            {(pendingMediaRow?.c ?? 0) > 0 && (
-              <a href="/admin/media" class="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-semibold hover:bg-amber-100">
-                {pendingMediaRow?.c} Photo{(pendingMediaRow?.c ?? 0) === 1 ? '' : 's'} Pending Consent
-              </a>
+          </div>
+
+          <div class="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+            <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h2 class="text-xs font-bold uppercase tracking-wider text-slate-700">Upcoming Campus Events</h2>
+              <a href="/admin/events" class="text-[11px] font-semibold text-forest-800 hover:underline">All Events →</a>
+            </div>
+            {upcomingEvents.length === 0 ? (
+              <div class="p-5 text-xs text-slate-500">No upcoming events.</div>
+            ) : (
+              <div class="divide-y divide-slate-100">
+                {upcomingEvents.map((ev) => {
+                  const st = getEventTemporalStatus(ev, nowIsoOv);
+                  return (
+                    <div class="px-4 py-3 flex items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <div class="text-xs font-bold text-slate-900 truncate">{ev.en_title || ev.slug}</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span class={st === 'in_progress' ? 'px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900' : 'px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800'}>
+                            {st === 'in_progress' ? 'IN PROGRESS' : 'UPCOMING'}
+                          </span>
+                          <span>{(ev.starts_at || '').slice(0, 10)}{(ev.starts_at || '').slice(11, 16) ? ` · ${(ev.starts_at || '').slice(11, 16)} IST` : ''}</span>
+                          {ev.location && <span>· {ev.location}</span>}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={`/admin/events?focus=${encodeURIComponent(ev.id)}#event-${encodeURIComponent(ev.id)}`}
+                          class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-forest-900"
+                        >
+                          Edit
+                        </a>
+                        <a
+                          href={`/en/events/${ev.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700"
+                        >
+                          Public ↗
+                        </a>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
       )}
 
-      {/* Content Freshness & Needs Attention Queue */}
-      {attentionItems.length > 0 && (
-        <div class="mb-5 p-4 rounded-2xl bg-white border border-amber-200 shadow-sm space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="text-xs font-bold text-amber-950 uppercase tracking-wider">
-              Content Freshness Queue ({attentionItems.length})
-            </div>
-            <span class="text-[11px] text-slate-500">Deduplicated · Urgent items stay visible until resolved</span>
+      {/* 4. Recently Updated Items in Scope */}
+      {canDraft && recentItems.length > 0 && (
+        <div class="rounded-2xl border border-slate-200 bg-white overflow-hidden mb-6">
+          <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-700">Recently Updated</h2>
+            <span class="text-[11px] text-slate-400">Latest 6 notices &amp; events</span>
           </div>
           <div class="divide-y divide-slate-100">
-            {attentionItems.slice(0, 8).map((item) => (
-              <div class="py-2.5 flex flex-wrap items-center justify-between gap-3">
-                <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span
-                      class={
-                        item.severity === 'urgent'
-                          ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white uppercase'
-                          : item.severity === 'operational'
-                            ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-forest-950 uppercase'
-                            : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700 uppercase'
-                      }
-                    >
-                      {item.severity}
-                    </span>
-                    <span class="text-xs font-bold text-slate-900">{item.title}</span>
-                    <span class="text-[11px] text-slate-500">· {item.owner}</span>
-                    {item.dueDate && <span class="text-[11px] font-semibold text-amber-800">· Due {item.dueDate.slice(0, 10)}</span>}
-                  </div>
-                  <p class="text-xs text-slate-600 mt-0.5">{item.reason}</p>
+            {recentItems.map((item) => (
+              <div class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-600">{item.kind}</span>
+                  <span class="font-semibold text-slate-900 truncate">{item.title}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-50 text-emerald-800">{item.status}</span>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
-                  <a
-                    href={item.actionHref}
-                    class="px-3 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-[11px] font-semibold"
-                  >
-                    {item.actionLabel}
-                  </a>
-                  {item.canSnooze && (
-                    <form method="post" action="/admin/attention/snooze" class="m-0">
-                      <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                      <input type="hidden" name="occurrence_key" value={item.occurrenceKey} />
-                      <button
-                        type="submit"
-                        class="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer"
-                      >
-                        Snooze 7d
-                      </button>
-                    </form>
+                  <a href={item.editHref} class="text-forest-900 font-semibold hover:underline">Edit</a>
+                  {item.publicHref && (
+                    <a href={item.publicHref} target="_blank" rel="noopener noreferrer" class="text-slate-600 hover:underline">
+                      Open public page ↗
+                    </a>
                   )}
                 </div>
               </div>
@@ -421,7 +667,7 @@ adminRoutes.get('/', async (c) => {
         </div>
       )}
 
-      {/* 6-Card Color-Tinted KPI Strip (v1 Signature) */}
+      {/* 5. Secondary Campus Metrics (Scoped KPI Strip) */}
       <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
         <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
           <div class="text-[11px] font-semibold text-emerald-800">Students</div>
@@ -433,50 +679,39 @@ adminRoutes.get('/', async (c) => {
           <div class="text-2xl font-extrabold text-forest-900 mt-1">{staffSummary}</div>
           <div class="text-[10px] text-emerald-700/80 mt-0.5">Teaching &amp; Support</div>
         </div>
-        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-          <div class="text-[11px] font-semibold text-slate-600">Active Notices</div>
-          <div class="text-2xl font-extrabold text-slate-900 mt-1">{activeNoticesCount ?? postsRow?.c ?? 0}</div>
-          <div class="text-[10px] text-slate-500 mt-0.5">Published live</div>
-        </div>
-        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-          <div class="text-[11px] font-semibold text-slate-600">Events</div>
-          <div class="text-2xl font-extrabold text-slate-900 mt-1">{eventsRow?.c ?? 0}</div>
-          <div class="text-[10px] text-slate-500 mt-0.5">Calendar items</div>
-        </div>
-        <div class="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/70">
-          <div class="text-[11px] font-semibold text-amber-800">Admissions</div>
-          <div class="text-2xl font-extrabold text-amber-900 mt-1">{leadsRow?.c ?? 0}</div>
-          <div class="text-[10px] text-amber-700/80 mt-0.5">Inquiries CRM</div>
-        </div>
-        <div class="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/70">
-          <div class="text-[11px] font-semibold text-amber-800">Alumni / Media</div>
-          <div class="text-2xl font-extrabold text-amber-900 mt-1">
-            {alumniRow?.c ?? 0} <span class="text-sm font-semibold text-amber-700">/ {mediaRow?.c ?? 0}</span>
+        {canDraft && (
+          <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+            <div class="text-[11px] font-semibold text-slate-600">Active Notices</div>
+            <div class="text-2xl font-extrabold text-slate-900 mt-1">{activeNoticesCount ?? postsRow?.c ?? 0}</div>
+            <div class="text-[10px] text-slate-500 mt-0.5">Published live</div>
           </div>
-          <div class="text-[10px] text-amber-700/80 mt-0.5">Records / Gallery</div>
-        </div>
+        )}
+        {canDraft && (
+          <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+            <div class="text-[11px] font-semibold text-slate-600">Events</div>
+            <div class="text-2xl font-extrabold text-slate-900 mt-1">{eventsRow?.c ?? 0}</div>
+            <div class="text-[10px] text-slate-500 mt-0.5">Calendar items</div>
+          </div>
+        )}
+        {canCrm && (
+          <div class="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/70">
+            <div class="text-[11px] font-semibold text-amber-800">Admissions</div>
+            <div class="text-2xl font-extrabold text-amber-900 mt-1">{leadsRow?.c ?? 0}</div>
+            <div class="text-[10px] text-amber-700/80 mt-0.5">Inquiries CRM</div>
+          </div>
+        )}
+        {(canCrm || canDraft) && (
+          <div class="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/70">
+            <div class="text-[11px] font-semibold text-amber-800">Alumni / Media</div>
+            <div class="text-2xl font-extrabold text-amber-900 mt-1">
+              {alumniRow?.c ?? 0} <span class="text-sm font-semibold text-amber-700">/ {mediaRow?.c ?? 0}</span>
+            </div>
+            <div class="text-[10px] text-amber-700/80 mt-0.5">Records / Gallery</div>
+          </div>
+        )}
       </div>
 
-      {/* Quick Actions Row */}
-      <div class="flex flex-wrap gap-2.5 mb-7">
-        <a href="/admin/notices" class="px-4 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold transition-colors">
-          ✨ Draft AI Circular
-        </a>
-        <a href="/admin/media" class="px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-forest-950 text-xs font-bold transition-colors">
-          + Upload Photos &amp; Videos
-        </a>
-        <a href="/admin/events" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
-          + Add Event
-        </a>
-        <a href="/admin/knowledge" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
-          Edit AI Knowledge Base
-        </a>
-        <a href="/admin/users" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors">
-          Manage Staff Users
-        </a>
-      </div>
-
-      {/* Recent Admin Activity Audit Log */}
+      {/* 6. Recent Admin Activity Audit Log (Super Admin activity hidden from non-owner roles) */}
       <div class="rounded-2xl border border-slate-200 overflow-hidden">
         <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
           <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500">
@@ -485,10 +720,10 @@ adminRoutes.get('/', async (c) => {
           <span class="text-[11px] text-slate-400">Cloudflare D1</span>
         </div>
         <div class="divide-y divide-slate-100">
-          {(auditRows?.results ?? []).length === 0 ? (
+          {visibleAuditRows.length === 0 ? (
             <div class="p-6 text-center text-xs text-slate-500">No audit entries recorded yet.</div>
           ) : (
-            (auditRows?.results ?? []).map((row) => (
+            visibleAuditRows.map((row) => (
               <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/70">
                 <div class="flex items-center gap-2.5 min-w-0">
                   <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
@@ -544,6 +779,7 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
   const canPublish = hasPermission(session.user.role, 'content:publish');
   const msg = c.req.query('msg');
+  const focusId = (c.req.query('focus') ?? '').trim();
   const nowIso = new Date().toISOString();
 
   let rows: Record<string, string>[] = [];
@@ -639,8 +875,14 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
         </div>
       </div>
 
-      {/* Publish New Campus Notice (Bilingual) */}
-      <form method="post" action="/admin/notices" class="p-5 rounded-2xl border border-slate-200 bg-white mb-7 space-y-4">
+      <div class="mb-4 flex items-center justify-between">
+        <a href="/admin" class="inline-flex items-center gap-1 text-xs font-semibold text-forest-800 hover:underline">
+          ← Back to Overview Workbench
+        </a>
+      </div>
+
+      {/* Publish New Campus Notice (Bilingual + Live Preview) */}
+      <form id="create-notice" data-notice-form="1" method="post" action="/admin/notices" class="p-5 rounded-2xl border border-slate-200 bg-white mb-7 space-y-4">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h1 class="font-heading text-lg font-bold text-forest-900">Publish New Campus Notice (Bilingual)</h1>
@@ -755,11 +997,46 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
             </select>
           </div>
           <button
+            id="notice-submit-btn"
             type="submit"
             class="px-5 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
-            Save Notice
+            Save Draft
           </button>
+        </div>
+
+        {/* Live Bilingual Draft / Scheduled Preview (Admin-only, never public) */}
+        <div id="notice-live-preview" class="mt-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span id="notice-preview-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-900">
+                Draft Preview
+              </span>
+              <span class="text-xs font-bold text-slate-700">What families will see (EN &amp; ಕನ್ನಡ)</span>
+            </div>
+            <div class="flex md:hidden items-center gap-1 text-[11px]">
+              <button type="button" data-preview-lang="en" class="px-2.5 py-1 rounded-lg bg-forest-900 text-white font-semibold cursor-pointer">English</button>
+              <button type="button" data-preview-lang="kn" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold cursor-pointer">ಕನ್ನಡ</button>
+            </div>
+          </div>
+          <p id="notice-result-summary" class="text-xs text-forest-900 bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-2 font-medium">
+            Saved as Draft — not visible on the public site until published.
+          </p>
+          <div id="notice-kn-warning" class="hidden text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 font-medium">
+            ⚠ Kannada title is empty — if published now, Kannada readers will see a labelled English fallback and a review task will be added.
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div data-preview-pane="en" class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">English Public View</div>
+              <div id="preview-en-title" class="text-sm font-bold text-forest-900">(Enter English title)</div>
+              <p id="preview-en-body" class="text-xs text-slate-600 leading-relaxed">(Enter English details)</p>
+            </div>
+            <div data-preview-pane="kn" class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">ಕನ್ನಡ ಸಾರ್ವಜನಿಕ ನೋಟ</div>
+              <div id="preview-kn-title" class="text-sm font-bold text-forest-900">(ಕನ್ನಡ ಶೀರ್ಷಿಕೆ)</div>
+              <p id="preview-kn-body" class="text-xs text-slate-600 leading-relaxed">(ಕನ್ನಡ ವಿವರ)</p>
+            </div>
+          </div>
         </div>
       </form>
 
@@ -817,10 +1094,11 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
                     : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800';
           return (
             <div
+              id={`notice-${n.id}`}
               data-list-item="notices"
               data-search-text={`${n.en_title || ''} ${n.kn_title || ''} ${n.en_body || ''} ${n.type || ''}`.toLowerCase()}
               data-status={effectiveStatus}
-              class="p-4 rounded-2xl border border-slate-200 bg-white space-y-3"
+              class={focusId === n.id ? 'p-4 rounded-2xl border-2 border-forest-700 bg-emerald-50/20 space-y-3' : 'p-4 rounded-2xl border border-slate-200 bg-white space-y-3'}
             >
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="min-w-0">
@@ -884,7 +1162,19 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
                   )}
                 </div>
               </div>
-              <details class="text-xs">
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                {(effectiveStatus === 'published' || effectiveStatus === 'expired') && n.slug && (
+                  <a
+                    href={`/en/notices/${n.slug}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
+                  >
+                    Open public page ↗
+                  </a>
+                )}
+              </div>
+              <details class="text-xs" open={focusId === n.id}>
                 <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">
                   ✎ Edit Notice
                 </summary>

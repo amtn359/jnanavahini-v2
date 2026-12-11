@@ -77,3 +77,16 @@ export function canManageTargetRole(actorRole: StaffRole, targetRole: StaffRole)
   }
   return false;
 }
+
+/**
+ * Audit log visibility policy:
+ * - Super Admin ('owner') can see all activity audit entries.
+ * - Non-owner roles ('admin', 'editor', 'admissions') MUST NOT see Super Admin ('owner') activities.
+ */
+export function canViewAuditEntry(
+  viewerRole: StaffRole,
+  actorRole: string | null | undefined,
+): boolean {
+  if (viewerRole === 'owner') return true;
+  return actorRole !== 'owner';
+}
