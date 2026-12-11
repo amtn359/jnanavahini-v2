@@ -8,6 +8,7 @@ import { edgeCache } from './middleware/edge-cache';
 import { seoRoutes } from './routes/seo';
 import { mediaRoutes } from './routes/media';
 import { publicRoutes } from './routes/public';
+import { studentHubRoutes } from './routes/student-hub';
 import { adminRoutes } from './routes/admin';
 import { adminExtendedRoutes } from './routes/admin-extended';
 import { adminAiRoutes } from './routes/admin-ai';
@@ -83,6 +84,7 @@ app.route('/', formRoutes);
 app.route('/', chatRoutes);
 app.route('/', seoRoutes);
 app.route('/', mediaRoutes);
+app.route('/', studentHubRoutes);
 app.route('/', publicRoutes);
 
 export { app };

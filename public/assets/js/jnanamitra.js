@@ -26,6 +26,11 @@
 
   function getPageChips() {
     const p = window.location.pathname || '';
+    if (p.includes('/students') || p.includes('/wings/highschool') || p.includes('/wings/puc')) {
+      return lang === 'kn'
+        ? ['ಅಭ್ಯಾಸಕ್ಕೆ ಸಹಾಯ ಮಾಡಿ (Study Today)', 'ಪರೀಕ್ಷಾ ಅಭ್ಯಾಸ ಹುಡುಕಿ (Exam Ready)', 'ನನ್ನ ಆಯ್ಕೆಗಳನ್ನು ಹೋಲಿಸಿ (What Next?)']
+        : ['Help me study', 'Find exam practice', 'Compare my options'];
+    }
     if (p.includes('/donate')) {
       return lang === 'kn'
         ? ['80G ರಸೀದಿ ಪಡೆಯುವುದು ಹೇಗೆ?', 'ರಜತ ಮಹೋತ್ಸವ ಬ್ಯಾಂಕ್ & UPI ವಿವರ?', 'ನವಚೇತನ ವಿಶೇಷ ಶಿಕ್ಷಣಕ್ಕೆ ದೇಣಿಗೆ?']
@@ -235,7 +240,12 @@
       chip.className =
         'text-xs font-medium bg-white hover:bg-forest-50 text-forest-900 border border-forest-200 hover:border-forest-600 px-3 py-2 rounded-full transition-colors cursor-pointer text-left';
       chip.textContent = chipText;
-      chip.addEventListener('click', () => onChipClick(chipText));
+      chip.addEventListener('click', () => {
+        if (/Help me study|Study Today/i.test(chipText)) { window.location.href = '/' + lang + '/students/study'; return; }
+        if (/Find exam practice|Exam Ready/i.test(chipText)) { window.location.href = '/' + lang + '/students/exams'; return; }
+        if (/Compare my options|What Next/i.test(chipText)) { window.location.href = '/' + lang + '/students/what-next'; return; }
+        onChipClick(chipText);
+      });
       chipsEl.appendChild(chip);
     });
   }

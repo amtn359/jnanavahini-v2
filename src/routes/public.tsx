@@ -1757,6 +1757,31 @@ publicRoutes.get('/:lang{(en|kn)}/wings/:slug', async (c) => {
           </div>
         </div>
 
+        {(slug === 'highschool' || slug === 'puc') && (
+          <div class="bg-gradient-to-r from-forest-900 to-forest-800 text-white rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border border-saffron-400/40">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-saffron-400">
+                {lang === 'kn' ? 'ಹೊಸದು · ಜ್ಞಾನವಾಹಿನಿ ವಿದ್ಯಾರ್ಥಿ ಕೇಂದ್ರ' : 'New · Jnanavahini Student Hub'}
+              </p>
+              <p class="text-sm sm:text-base font-bold mt-0.5">
+                {slug === 'highschool'
+                  ? lang === 'kn'
+                    ? '10ನೇ ತರಗತಿ (SSLC) ಅಭ್ಯಾಸ, KSEAB ಅಧಿಕೃತ ಪತ್ರಿಕೆಗಳು ಮತ್ತು ಮುಂದಿನ ದಾರಿ'
+                    : 'Class 10 (SSLC) Daily Practice, Official KSEAB Papers & What Next?'
+                  : lang === 'kn'
+                    ? 'ದ್ವಿತೀಯ ಪಿಯುಸಿ ಅಭ್ಯಾಸ, ಕಿರು ಮಾದರಿ ಪರೀಕ್ಷೆ ಮತ್ತು ಪದವಿ ಮಾರ್ಗದರ್ಶನ'
+                    : 'II PUC Daily Practice, Short Mocks, Official DPUE Links & What Next?'}
+              </p>
+            </div>
+            <a
+              href={`/${lang}/students?grade=${slug === 'highschool' ? 'class_10' : 'ii_puc'}`}
+              class="inline-flex items-center justify-center bg-saffron-500 hover:bg-saffron-400 text-forest-950 font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl shrink-0 transition-colors"
+            >
+              🎓 {lang === 'kn' ? 'ವಿದ್ಯಾರ್ಥಿ ಕೇಂದ್ರ ತೆರೆಯಿರಿ →' : 'Open Student Hub →'}
+            </a>
+          </div>
+        )}
+
         {/* Rich Wing-Specific Highlights */}
         {(() => {
           const wingDetails: Record<string, { cards: Array<{ titleEn: string; titleKn: string; descEn: string; descKn: string }> }> = {

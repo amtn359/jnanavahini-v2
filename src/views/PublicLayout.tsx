@@ -90,7 +90,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         <div class="h-[3px] w-full bg-gradient-to-r from-saffron-600 via-saffron-400 to-saffron-600" />
 
         {/* Tier 0: Top Utility Bar (desktop only; mobile uses slim Tier-2 header + drawer) */}
-        <div class="hidden lg:block bg-forest-900 text-forest-100 text-xs border-b border-forest-800">
+        <div class="hidden lg:block bg-forest-900 text-forest-100 text-xs border-b border-forest-800 print:hidden">
           <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-2 sm:gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="font-semibold text-saffron-400 tracking-wide truncate">॥ ವಿದ್ಯಾ ಹೃದ್ಯಾ ಸದಾ ಭವೇತ್ ॥</span>
@@ -98,6 +98,12 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
               <span class="hidden md:inline text-forest-200/90 truncate">Kalidasa Road, Koppa – 577126, Karnataka</span>
             </div>
             <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+              <a
+                href={`/${lang}/students`}
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-saffron-500/20 hover:bg-saffron-500/30 text-saffron-300 border border-saffron-400/50 text-[11px] font-bold transition-colors"
+              >
+                <span>🎓 {lang === 'kn' ? 'ವಿದ್ಯಾರ್ಥಿ ಕೇಂದ್ರ' : 'Student Hub'}</span>
+              </a>
               <a
                 href={`/${lang}/search`}
                 data-open-search="1"
@@ -141,7 +147,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
         </div>
 
         {/* Tier 1: Spacious Institutional Brand Masthead (desktop only to keep mobile hero above fold) */}
-        <header id="site-masthead" class="hidden lg:block bg-white border-b border-slate-100">
+        <header data-print-hide="1" id="site-masthead" class="hidden lg:block bg-white border-b border-slate-100">
           <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-5 flex items-center justify-between gap-4">
             <a href={`/${lang}/`} class="flex items-center gap-3.5 sm:gap-4 min-w-0">
               <img
@@ -327,6 +333,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
                 <a href={`/${lang}/events`} class="px-3 py-2.5 rounded-lg bg-cream text-forest-900 font-semibold hover:bg-forest-50">{t(lang, 'nav.events')}</a>
                 <a href={`/${lang}/results`} class="px-3 py-2.5 rounded-lg bg-cream text-forest-900 font-semibold hover:bg-forest-50">{t(lang, 'nav.results')}</a>
                 <a href={`/${lang}/faculty`} class="px-3 py-2.5 rounded-lg bg-cream text-forest-900 font-semibold hover:bg-forest-50">{t(lang, 'nav.faculty')}</a>
+                <a href={`/${lang}/students`} class="col-span-2 px-3 py-2.5 rounded-lg bg-forest-900 text-saffron-400 font-bold hover:bg-forest-800 text-center">🎓 {lang === 'kn' ? 'ವಿದ್ಯಾರ್ಥಿ ಕೇಂದ್ರ (Student Hub)' : 'Student Hub (Class 10 & II PUC)'}</a>
               </div>
             </nav>
 
@@ -361,7 +368,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
           {children}
         </main>
 
-        <footer class="bg-forest-900 text-forest-100 mt-16 border-t-4 border-saffron-500">
+        <footer data-print-hide="1" class="bg-forest-900 text-forest-100 mt-16 border-t-4 border-saffron-500">
           <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid md:grid-cols-3 gap-8 text-sm">
             <div>
               <div class="flex items-center gap-3 mb-3">
@@ -480,7 +487,7 @@ export const PublicLayout: FC<PublicLayoutProps> = ({ meta, nonce, fullBleed = f
             }})();`,
           )}
         </script>
-        <div id="jnanamitra-root" />
+        <div id="jnanamitra-root" data-print-hide="1" />
         <script src="/assets/js/jnanamitra.js" defer />
         <script src="/assets/js/analytics-beacon.js" defer />
         {/* Global Ctrl+K Quick-Search Modal (v1 Signature) */}
