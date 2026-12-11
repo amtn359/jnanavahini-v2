@@ -7,7 +7,7 @@ describe('Phase 0 config smoke tests', () => {
   it('locks 5 campus wings and 4 RBAC roles', () => {
     expect(SITE_CONFIG.wings).toEqual(['shishu', 'primary', 'highschool', 'puc', 'navachetana']);
     expect(SITE_CONFIG.roles).toEqual(['owner', 'admin', 'editor', 'admissions']);
-    expect(SITE_CONFIG.workflow.simple_workflow).toBe(true);
+    expect(SITE_CONFIG.workflow.simple_workflow).toBe(false);
   });
 
   it('uses active Workers AI model IDs', () => {

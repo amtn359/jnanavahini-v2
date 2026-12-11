@@ -535,8 +535,67 @@
   });
 
   // -------------------------------------------------------------------------
-  // Staff Admin Usability: Live Bilingual Notice Preview, Event Diff & Guards
+  // Staff Admin Usability: Live Bilingual Notice & Event Previews, Diffs,
+  // In-Editor Failed-Save Recovery, and Overdue Review Keyboard Focus
   // -------------------------------------------------------------------------
+  function todayIstLocal() {
+    var d = new Date(Date.now() + 5.5 * 3600 * 1000);
+    return d.toISOString().slice(0, 10);
+  }
+
+  var AUDIENCE_LABELS_EN = {
+    all: 'All (Campus-wide)',
+    puc: 'PUC Students & Parents',
+    high_school: 'High School (8–10)',
+    primary: 'Primary / Nachiketha',
+    parents: 'Parents',
+    admissions: 'Admissions',
+  };
+  var AUDIENCE_LABELS_KN = {
+    all: 'ಎಲ್ಲರಿಗೂ (ಕ್ಯಾಂಪಸ್)',
+    puc: 'ಪಿಯುಸಿ ವಿದ್ಯಾರ್ಥಿಗಳು ಮತ್ತು ಪೋಷಕರು',
+    high_school: 'ಪ್ರೌಢಶಾಲೆ (8–10)',
+    primary: 'ಪ್ರಾಥಮಿಕ / ನಚಿಕೇತ',
+    parents: 'ಪೋಷಕರು',
+    admissions: 'ಪ್ರವೇಶಾತಿ',
+  };
+
+  function computeNoticeOutcome(status, pubAt, expAt, revAt, audLabel) {
+    var isFuture = Boolean(pubAt && pubAt > todayIstLocal());
+    if (status === 'draft') {
+      return {
+        mode: 'draft',
+        buttonLabel: 'Save Draft',
+        badgeText: 'Draft Preview',
+        badgeClass: 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-900',
+        summary: 'Saved as Draft for ' + audLabel + ' — not visible on the public site until published.',
+      };
+    }
+    if (isFuture) {
+      var s = 'Audience: ' + audLabel + '. This notice will appear on ' + pubAt + ' (IST)';
+      s += expAt ? ', stay active through ' + expAt + ', and then remain in the archive.' : ' and stay active until expired or withdrawn.';
+      if (revAt) s += ' Review reminder on ' + revAt + ' (does not hide the notice).';
+      return {
+        mode: 'scheduled',
+        buttonLabel: 'Schedule for ' + pubAt,
+        badgeText: 'Scheduled Preview',
+        badgeClass: 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-100 text-sky-900',
+        summary: s,
+      };
+    }
+    var p = 'Audience: ' + audLabel + '. This notice will go live immediately';
+    p += expAt ? ', stay active through ' + expAt + ' (IST), and then remain in the archive.' : ' on the homepage and Notice Board.';
+    if (revAt) p += ' Review reminder on ' + revAt + ' (does not hide the notice).';
+    return {
+      mode: 'published',
+      buttonLabel: 'Publish Now',
+      badgeText: 'Publish Preview',
+      badgeClass: 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-900',
+      summary: p,
+    };
+  }
+
+  // A. Notice Create Live Bilingual Preview (with Audience & IST Dates)
   var noticeForm = document.querySelector('[data-notice-form="1"]');
   if (noticeForm) {
     var enTitleEl = noticeForm.querySelector('#notice-en-title');
@@ -546,6 +605,7 @@
     var pubAtEl = noticeForm.querySelector('#notice-publish-at');
     var expAtEl = noticeForm.querySelector('#notice-expire-at');
     var revAtEl = noticeForm.querySelector('#notice-review-at');
+    var audEl = noticeForm.querySelector('#notice-audience');
     var statusEl = noticeForm.querySelector('#notice-status');
     var submitBtn = noticeForm.querySelector('#notice-submit-btn');
     var badgeEl = document.getElementById('notice-preview-badge');
@@ -553,13 +613,10 @@
     var knWarnEl = document.getElementById('notice-kn-warning');
     var prevEnT = document.getElementById('preview-en-title');
     var prevEnB = document.getElementById('preview-en-body');
+    var prevEnMeta = document.getElementById('preview-en-meta');
     var prevKnT = document.getElementById('preview-kn-title');
     var prevKnB = document.getElementById('preview-kn-body');
-
-    function todayIstLocal() {
-      var d = new Date(Date.now() + 5.5 * 3600 * 1000);
-      return d.toISOString().slice(0, 10);
-    }
+    var prevKnMeta = document.getElementById('preview-kn-meta');
 
     function updateNoticePreview() {
       var enT = (enTitleEl && enTitleEl.value || '').trim();
@@ -569,8 +626,10 @@
       var pubAt = (pubAtEl && pubAtEl.value || '').trim();
       var expAt = (expAtEl && expAtEl.value || '').trim();
       var revAt = (revAtEl && revAtEl.value || '').trim();
+      var audKey = (audEl && audEl.value) || 'all';
+      var audEn = AUDIENCE_LABELS_EN[audKey] || audKey;
+      var audKn = AUDIENCE_LABELS_KN[audKey] || audEn;
       var st = (statusEl && statusEl.value) || 'draft';
-      var isFuture = Boolean(pubAt && pubAt > todayIstLocal());
 
       if (prevEnT) prevEnT.textContent = enT || '(Enter English title)';
       if (prevEnB) prevEnB.textContent = enB || '(Enter English details)';
@@ -578,38 +637,29 @@
       if (prevKnB) prevKnB.textContent = knB || enB || '(ಕನ್ನಡ ವಿವರ)';
       if (knWarnEl) knWarnEl.classList.toggle('hidden', Boolean(knT) || !enT);
 
-      if (st === 'draft') {
-        if (badgeEl) {
-          badgeEl.textContent = 'Draft Preview';
-          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-900';
-        }
-        if (submitBtn) submitBtn.textContent = 'Save Draft';
-        if (summaryEl) summaryEl.textContent = 'Saved as Draft — not visible on the public site until published.';
-      } else if (isFuture) {
-        if (badgeEl) {
-          badgeEl.textContent = 'Scheduled Preview';
-          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-100 text-sky-900';
-        }
-        if (submitBtn) submitBtn.textContent = 'Schedule for ' + pubAt;
-        if (summaryEl) {
-          var s = 'This notice will appear on ' + pubAt + ' (IST)';
-          s += expAt ? ', stay active through ' + expAt + ', and then remain in the archive.' : ' and stay active until expired or withdrawn.';
-          if (revAt) s += ' Review reminder on ' + revAt + ' (does not hide the notice).';
-          summaryEl.textContent = s;
-        }
-      } else {
-        if (badgeEl) {
-          badgeEl.textContent = 'Publish Preview';
-          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-900';
-        }
-        if (submitBtn) submitBtn.textContent = 'Publish Now';
-        if (summaryEl) {
-          var p = 'This notice will go live immediately';
-          p += expAt ? ', stay active through ' + expAt + ' (IST), and then remain in the archive.' : ' on the homepage and Notice Board.';
-          if (revAt) p += ' Review reminder on ' + revAt + ' (does not hide the notice).';
-          summaryEl.textContent = p;
-        }
+      var enMetaParts = ['Audience: ' + audEn];
+      var knMetaParts = ['ಪ್ರೇಕ್ಷಕರು: ' + audKn];
+      if (pubAt) {
+        enMetaParts.push('Effective: ' + pubAt + ' (IST)');
+        knMetaParts.push('ಪ್ರಕಟಣೆ: ' + pubAt + ' (IST)');
       }
+      if (expAt) {
+        enMetaParts.push('Expires: ' + expAt);
+        knMetaParts.push('ಕೊನೆಯ ದಿನಾಂಕ: ' + expAt);
+      }
+      if (prevEnMeta) prevEnMeta.textContent = enMetaParts.join(' · ');
+      if (prevKnMeta) prevKnMeta.textContent = knMetaParts.join(' · ');
+
+      var outcome = computeNoticeOutcome(st, pubAt, expAt, revAt, audEn);
+      if (badgeEl) {
+        badgeEl.textContent = outcome.badgeText;
+        badgeEl.className = outcome.badgeClass;
+      }
+      if (submitBtn) {
+        submitBtn.textContent = outcome.buttonLabel;
+        submitBtn.setAttribute('data-idle-label', outcome.buttonLabel);
+      }
+      if (summaryEl) summaryEl.textContent = outcome.summary;
     }
 
     ['input', 'change'].forEach(function (evName) {
@@ -617,7 +667,6 @@
     });
     updateNoticePreview();
 
-    // Mobile EN / KN preview toggle
     var langBtns = noticeForm.querySelectorAll('[data-preview-lang]');
     langBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -633,17 +682,131 @@
         });
       });
     });
+  }
 
-    // Double-submit guard
-    noticeForm.addEventListener('submit', function () {
+  // B. Notice Edit Forms — Explicit Save Draft / Schedule / Publish Now Labels
+  document.querySelectorAll('[data-notice-edit-form="1"]').forEach(function (form) {
+    var pubAtEl = form.querySelector('[name="publish_at"]');
+    var expAtEl = form.querySelector('[name="expire_at"]');
+    var revAtEl = form.querySelector('[name="review_at"]');
+    var audEl = form.querySelector('[name="audience"]');
+    var statusEl = form.querySelector('[name="status"]');
+    var submitBtn = form.querySelector('[data-edit-submit-btn="1"]');
+    var summaryEl = form.querySelector('[data-edit-result-summary="1"]');
+
+    function updateEditOutcome() {
+      var st = (statusEl && statusEl.value) || 'draft';
+      var pubAt = (pubAtEl && pubAtEl.value || '').trim();
+      var expAt = (expAtEl && expAtEl.value || '').trim();
+      var revAt = (revAtEl && revAtEl.value || '').trim();
+      var audKey = (audEl && audEl.value) || 'all';
+      var audEn = AUDIENCE_LABELS_EN[audKey] || audKey;
+      var outcome = computeNoticeOutcome(st, pubAt, expAt, revAt, audEn);
       if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.textContent = 'Saving...';
+        submitBtn.textContent = outcome.buttonLabel;
+        submitBtn.setAttribute('data-idle-label', outcome.buttonLabel);
       }
+      if (summaryEl) summaryEl.textContent = outcome.summary;
+    }
+
+    ['input', 'change'].forEach(function (evName) {
+      form.addEventListener(evName, updateEditOutcome);
+    });
+    updateEditOutcome();
+  });
+
+  // C. New Event Live Bilingual Preview & Explicit Save Draft / Publish Event
+  var evCreateForm = document.querySelector('[data-event-create-form="1"]');
+  if (evCreateForm) {
+    var evDateEl = evCreateForm.querySelector('#ev-start-date');
+    var evStartEl = evCreateForm.querySelector('#ev-start-time');
+    var evEndEl = evCreateForm.querySelector('#ev-end-time');
+    var evLocEl = evCreateForm.querySelector('#ev-location');
+    var evEnT = evCreateForm.querySelector('#ev-en-title');
+    var evKnT = evCreateForm.querySelector('#ev-kn-title');
+    var evEnD = evCreateForm.querySelector('#ev-en-desc');
+    var evKnD = evCreateForm.querySelector('#ev-kn-desc');
+    var evStatusEl = evCreateForm.querySelector('#ev-status');
+    var evSubmitBtn = evCreateForm.querySelector('#ev-submit-btn');
+    var evBadge = document.getElementById('ev-preview-badge');
+    var evSummary = document.getElementById('ev-result-summary');
+    var evKnWarn = document.getElementById('ev-kn-warning');
+    var evPrevEnT = document.getElementById('ev-preview-en-title');
+    var evPrevEnM = document.getElementById('ev-preview-en-meta');
+    var evPrevEnD = document.getElementById('ev-preview-en-desc');
+    var evPrevKnT = document.getElementById('ev-preview-kn-title');
+    var evPrevKnM = document.getElementById('ev-preview-kn-meta');
+    var evPrevKnD = document.getElementById('ev-preview-kn-desc');
+
+    function updateEventPreview() {
+      var dt = (evDateEl && evDateEl.value || '').trim();
+      var st = (evStartEl && evStartEl.value || '').trim();
+      var et = (evEndEl && evEndEl.value || '').trim();
+      var loc = (evLocEl && evLocEl.value || '').trim() || 'Jnanavahini Campus, Koppa';
+      var enT = (evEnT && evEnT.value || '').trim();
+      var knT = (evKnT && evKnT.value || '').trim();
+      var enD = (evEnD && evEnD.value || '').trim();
+      var knD = (evKnD && evKnD.value || '').trim();
+      var status = (evStatusEl && evStatusEl.value) || 'draft';
+
+      var timeStr = st ? (et ? st + '–' + et + ' IST' : st + ' IST') : '10:00 IST';
+      var metaEn = (dt || 'Select date') + ' · ' + timeStr + ' · ' + loc;
+      var metaKn = (dt || 'ದಿನಾಂಕ ಆಯ್ಕೆಮಾಡಿ') + ' · ' + timeStr + ' · ' + loc;
+
+      if (evPrevEnT) evPrevEnT.textContent = enT || '(Enter English event title)';
+      if (evPrevEnM) evPrevEnM.textContent = metaEn;
+      if (evPrevEnD) evPrevEnD.textContent = enD || '(Short English details)';
+      if (evPrevKnT) evPrevKnT.textContent = knT || enT || '(ಕನ್ನಡ ಕಾರ್ಯಕ್ರಮದ ಶೀರ್ಷಿಕೆ)';
+      if (evPrevKnM) evPrevKnM.textContent = metaKn;
+      if (evPrevKnD) evPrevKnD.textContent = knD || enD || '(ಕನ್ನಡ ವಿವರ)';
+      if (evKnWarn) evKnWarn.classList.toggle('hidden', Boolean(knT) || !enT);
+
+      if (status === 'draft') {
+        if (evBadge) {
+          evBadge.textContent = 'Draft Preview';
+          evBadge.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-900';
+        }
+        if (evSubmitBtn) {
+          evSubmitBtn.textContent = 'Save Draft';
+          evSubmitBtn.setAttribute('data-idle-label', 'Save Draft');
+        }
+        if (evSummary) evSummary.textContent = 'Saved as Draft — not visible on the public calendar until published.';
+      } else {
+        if (evBadge) {
+          evBadge.textContent = 'Publish Preview';
+          evBadge.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-900';
+        }
+        if (evSubmitBtn) {
+          evSubmitBtn.textContent = 'Publish Event';
+          evSubmitBtn.setAttribute('data-idle-label', 'Publish Event');
+        }
+        if (evSummary) evSummary.textContent = 'This event will appear immediately on the public English & Kannada calendars (' + metaEn + ').';
+      }
+    }
+
+    ['input', 'change'].forEach(function (evName) {
+      evCreateForm.addEventListener(evName, updateEventPreview);
+    });
+    updateEventPreview();
+
+    var evLangBtns = evCreateForm.querySelectorAll('[data-ev-preview-lang]');
+    evLangBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var target = btn.getAttribute('data-ev-preview-lang');
+        evLangBtns.forEach(function (b) {
+          var active = b.getAttribute('data-ev-preview-lang') === target;
+          b.className = active
+            ? 'px-2.5 py-1 rounded-lg bg-forest-900 text-white font-semibold cursor-pointer'
+            : 'px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold cursor-pointer';
+        });
+        evCreateForm.querySelectorAll('[data-ev-preview-pane]').forEach(function (pane) {
+          pane.classList.toggle('hidden', pane.getAttribute('data-ev-preview-pane') !== target);
+        });
+      });
     });
   }
 
-  // Event Edit Current vs. Proposed Changes Diff
+  // D. Event Edit Current vs. Proposed Changes Diff
   document.querySelectorAll('[data-event-diff="1"]').forEach(function (form) {
     var diffBox = form.querySelector('[data-diff-box="1"]');
     if (!diffBox) return;
@@ -673,11 +836,82 @@
     form.addEventListener('change', updateDiff);
   });
 
-  // Smooth scroll to focused record (?focus=...)
+  // E. In-Editor Async Save (preserves draft text on offline/network errors + idempotent retry)
+  document.querySelectorAll('form[data-async-save="1"]').forEach(function (form) {
+    form.addEventListener('submit', async function (e) {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      var errBox = form.querySelector('[data-save-error="1"]');
+      var btn = form.querySelector('button[type="submit"]');
+      var idleLabel = (btn && (btn.getAttribute('data-idle-label') || btn.textContent)) || 'Save';
+      if (errBox) {
+        errBox.classList.add('hidden');
+        errBox.textContent = '';
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+      }
+      try {
+        var body = new URLSearchParams();
+        var fd = new FormData(form);
+        fd.forEach(function (val, key) {
+          body.append(key, String(val));
+        });
+        var res = await fetch(form.action, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'X-Requested-With': 'fetch',
+            Accept: 'application/json',
+          },
+          body: body.toString(),
+        });
+        var data = await res.json().catch(function () { return null; });
+        if (!res.ok || (data && data.ok === false)) {
+          var msg = (data && data.error) || 'Save failed (HTTP ' + res.status + '). Your draft is still here — please check and retry.';
+          if (errBox) {
+            errBox.textContent = msg;
+            errBox.classList.remove('hidden');
+            errBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = idleLabel;
+          }
+          isDirty = true;
+          return;
+        }
+        isDirty = false;
+        window.location.href = (data && data.redirectUrl) || window.location.pathname;
+      } catch {
+        if (errBox) {
+          errBox.textContent = 'Could not reach the server (you may be offline). Your English & Kannada text and settings are preserved — reconnect and click "' + idleLabel + '" to retry.';
+          errBox.classList.remove('hidden');
+          errBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = idleLabel;
+        }
+        isDirty = true;
+      }
+    });
+  });
+
+  // F. Smooth scroll + keyboard focus transfer to focused record (?focus=... -> review/reconfirm control)
   if (window.location.hash && (window.location.hash.indexOf('#notice-') === 0 || window.location.hash.indexOf('#event-') === 0)) {
-    var el = document.querySelector(window.location.hash);
-    if (el && el.scrollIntoView) {
-      setTimeout(function () { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 100);
+    var focusedCard = document.querySelector(window.location.hash);
+    if (focusedCard) {
+      setTimeout(function () {
+        if (focusedCard.scrollIntoView) {
+          focusedCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        var reviewTarget = focusedCard.querySelector('[data-focus-target="review"]');
+        if (reviewTarget && typeof reviewTarget.focus === 'function') {
+          reviewTarget.focus();
+        }
+      }, 120);
     }
   }
 

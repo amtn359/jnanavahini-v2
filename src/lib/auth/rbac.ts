@@ -78,15 +78,63 @@ export function canManageTargetRole(actorRole: StaffRole, targetRole: StaffRole)
   return false;
 }
 
+const CRM_AUDIT_TARGETS = new Set(['lead', 'alumni', 'message']);
+const CONTENT_AUDIT_TARGETS = new Set(['post', 'event', 'media', 'attention']);
+
+function isCrmAuditEntry(targetType?: string | null, action?: string | null): boolean {
+  const t = (targetType ?? '').trim().toLowerCase();
+  if (CRM_AUDIT_TARGETS.has(t)) return true;
+  const a = (action ?? '').trim().toLowerCase();
+  return (
+    a.startsWith('contact_') ||
+    a.startsWith('lead_') ||
+    a.startsWith('alumni_') ||
+    a.startsWith('email_notification_')
+  );
+}
+
+function isContentAuditEntry(targetType?: string | null, action?: string | null): boolean {
+  const t = (targetType ?? '').trim().toLowerCase();
+  if (CONTENT_AUDIT_TARGETS.has(t)) return true;
+  const a = (action ?? '').trim().toLowerCase();
+  return (
+    a.includes('notice') ||
+    a.includes('event') ||
+    a.includes('media') ||
+    a.includes('attention')
+  );
+}
+
+/**
+ * Whether the viewer role is authorized to see staff email identifiers in audit views.
+ */
+export function canViewAuditActorIdentity(viewerRole: StaffRole): boolean {
+  return viewerRole === 'owner' || viewerRole === 'admin';
+}
+
 /**
  * Audit log visibility policy:
  * - Super Admin ('owner') can see all activity audit entries.
- * - Non-owner roles ('admin', 'editor', 'admissions') MUST NOT see Super Admin ('owner') activities.
+ * - Admin ('admin') sees all non-owner entries.
+ * - Editor ('editor') sees non-owner content-scoped entries only (posts, events, media, attention).
+ * - Admissions ('admissions') sees non-owner CRM-scoped entries only (leads, alumni, contact/messages).
  */
 export function canViewAuditEntry(
   viewerRole: StaffRole,
   actorRole: string | null | undefined,
+  targetType?: string | null,
+  action?: string | null,
 ): boolean {
   if (viewerRole === 'owner') return true;
-  return actorRole !== 'owner';
+  if (actorRole === 'owner') return false;
+
+  // Backward-compatible 2-argument check when no targetType/action is supplied
+  if (targetType === undefined && action === undefined) {
+    return true;
+  }
+
+  if (viewerRole === 'admin') return true;
+  if (viewerRole === 'admissions') return isCrmAuditEntry(targetType, action);
+  if (viewerRole === 'editor') return isContentAuditEntry(targetType, action);
+  return false;
 }

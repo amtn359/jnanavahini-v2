@@ -30,7 +30,7 @@ export const SITE_CONFIG = {
   roles: ['owner', 'admin', 'editor', 'admissions'] as const,
   mfaMandatoryRoles: ['owner', 'admin'] as const,
   workflow: {
-    simple_workflow: true,
+    simple_workflow: false,
   },
   modules: {
     wings: true,

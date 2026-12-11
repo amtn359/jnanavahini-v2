@@ -1419,58 +1419,107 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
       </div>
       <h1 class="font-heading text-2xl font-bold text-forest-900 mb-5">Academic Calendar &amp; Events</h1>
 
-      <form id="create-event" method="post" action="/admin/events" data-event-form="1" class="p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7">
+      <form id="create-event" method="post" action="/admin/events" data-event-form="1" data-event-create-form="1" data-async-save="1" class="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 mb-7 overflow-hidden">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
+        <input type="hidden" name="idempotency_key" value={`idem_${crypto.randomUUID().slice(0, 12)}`} />
+        <div data-save-error="1" role="alert" class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold" />
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <div>
+          <div class="min-w-0">
             <label for="ev-start-date" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Start Date *</label>
             <input id="ev-start-date" name="start_date" type="date" required class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="ev-start-time" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Start Time (IST)</label>
             <input id="ev-start-time" name="start_time" type="time" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="ev-end-time" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">End Time (IST, optional)</label>
             <input id="ev-end-time" name="end_time" type="time" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="ev-location" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Venue</label>
             <input id="ev-location" name="location" value="Jnanavahini Campus, Koppa" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
           </div>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
+          <div class="min-w-0">
             <label for="ev-en-title" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Event Title (English) *</label>
             <input id="ev-en-title" name="en_title" required placeholder="e.g., Annual Science Exhibition" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="ev-kn-title" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Event Title (Kannada)</label>
             <input id="ev-kn-title" name="kn_title" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="ev-en-desc" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Short Details (English)</label>
             <input id="ev-en-desc" name="en_desc" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="ev-kn-desc" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Short Details (Kannada)</label>
             <input id="ev-kn-desc" name="kn_desc" placeholder="optional" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
           </div>
         </div>
-        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div class="flex flex-wrap items-center gap-3">
-            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-              <input type="checkbox" name="is_silver_jubilee" value="1" />
-              Highlight as Silver Jubilee Event
-            </label>
-            <select name="status" class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs bg-white">
-              <option value="draft" selected={!canPublish}>Save as Draft</option>
-              {canPublish && <option value="published" selected>Publish Immediately</option>}
-            </select>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-1">
+          <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input type="checkbox" name="is_silver_jubilee" value="1" />
+            Highlight as Silver Jubilee Event
+          </label>
+          <div class="min-w-0">
+            {canPublish ? (
+              <select id="ev-status" name="status" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+                <option value="draft">Draft (Not public)</option>
+                <option value="published" selected>Publish Event</option>
+              </select>
+            ) : (
+              <>
+                <input id="ev-status" type="hidden" name="status" value="draft" />
+                <span class="block text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                  Editor saves as <strong>Draft</strong>
+                </span>
+              </>
+            )}
           </div>
-          <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
-            {canPublish ? 'Save Event' : 'Save Draft Event'}
-          </button>
+          <div class="sm:justify-self-end w-full sm:w-auto">
+            <button id="ev-submit-btn" type="submit" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+              {canPublish ? 'Publish Event' : 'Save Draft'}
+            </button>
+          </div>
+        </div>
+
+        {/* Live Bilingual Event Preview (Admin-only, never public) */}
+        <div id="event-live-preview" class="mt-2 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span id="ev-preview-badge" class={canPublish ? 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-900' : 'px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-900'}>
+                {canPublish ? 'Publish Preview' : 'Draft Preview'}
+              </span>
+              <span class="text-xs font-bold text-slate-700">What families will see (EN &amp; ಕನ್ನಡ)</span>
+            </div>
+            <div class="flex md:hidden items-center gap-1 text-[11px]">
+              <button type="button" data-ev-preview-lang="en" class="px-2.5 py-1 rounded-lg bg-forest-900 text-white font-semibold cursor-pointer">English</button>
+              <button type="button" data-ev-preview-lang="kn" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold cursor-pointer">ಕನ್ನಡ</button>
+            </div>
+          </div>
+          <p id="ev-result-summary" class="text-xs text-forest-900 bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-2 font-medium">
+            {canPublish ? 'This event will appear immediately on the public calendar.' : 'Saved as Draft — not visible on the public calendar until published.'}
+          </p>
+          <div id="ev-kn-warning" class="hidden text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 font-medium">
+            ⚠ Kannada title is empty — Kannada readers will see a labelled English fallback until translated.
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div data-ev-preview-pane="en" class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">English Public Calendar View</div>
+              <div id="ev-preview-en-title" class="text-sm font-bold text-forest-900">(Enter English event title)</div>
+              <div id="ev-preview-en-meta" class="text-[11px] font-medium text-forest-800">Date &amp; time in IST · Jnanavahini Campus, Koppa</div>
+              <p id="ev-preview-en-desc" class="text-xs text-slate-600 leading-relaxed">(Short English details)</p>
+            </div>
+            <div data-ev-preview-pane="kn" class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">ಕನ್ನಡ ಸಾರ್ವಜನಿಕ ಕ್ಯಾಲೆಂಡರ್ ನೋಟ</div>
+              <div id="ev-preview-kn-title" class="text-sm font-bold text-forest-900">(ಕನ್ನಡ ಕಾರ್ಯಕ್ರಮದ ಶೀರ್ಷಿಕೆ)</div>
+              <div id="ev-preview-kn-meta" class="text-[11px] font-medium text-forest-800">ದಿನಾಂಕ ಮತ್ತು ಸಮಯ (IST) · Jnanavahini Campus, Koppa</div>
+              <p id="ev-preview-kn-desc" class="text-xs text-slate-600 leading-relaxed">(ಕನ್ನಡ ವಿವರ)</p>
+            </div>
+          </div>
         </div>
       </form>
 
@@ -1583,6 +1632,11 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                   </form>
                 </details>
               )}
+              {!canPublish && (ev.status === 'published' || withdrawn) ? (
+                <p class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  Published or withdrawn events require Publisher / Admin permission to edit.
+                </p>
+              ) : (
               <details class="text-xs" open={focusId === ev.id}>
                 <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">✎ Edit Event</summary>
                 <form
@@ -1590,12 +1644,14 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                   action={`/admin/events/${ev.id}/edit`}
                   data-event-form="1"
                   data-event-diff="1"
+                  data-async-save="1"
                   data-orig-date={dateStr}
                   data-orig-start={startTimeStr}
                   data-orig-end={endTimeStr}
                   data-orig-location={ev.location || ''}
                   class="mt-3 pt-3 border-t border-slate-100 space-y-2.5"
                 >
+                  <div data-save-error="1" role="alert" class="hidden p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold" />
                   <div data-diff-box="1" class="hidden p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-[11px] font-medium" />
                   <input type="hidden" name="csrf_token" value={session.csrfToken} />
                   <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -1639,9 +1695,17 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                       <input type="checkbox" name="is_silver_jubilee" value="1" checked={Number(ev.is_silver_jubilee) === 1} />
                       Silver Jubilee Highlight
                     </label>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                      {canPublish ? (
+                        <select name="status" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                          <option value="draft" selected={ev.status === 'draft'}>Draft (Not public)</option>
+                          <option value="published" selected={ev.status !== 'draft'}>Publish Event</option>
+                        </select>
+                      ) : (
+                        <input type="hidden" name="status" value="draft" />
+                      )}
                       <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
-                        Save Changes
+                        {canPublish ? (ev.status === 'draft' ? 'Save / Publish Event' : 'Save Changes') : 'Save Draft'}
                       </button>
                       <button type="button" data-close-details="1" class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-semibold cursor-pointer">
                         Cancel
@@ -1650,6 +1714,7 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
                   </div>
                 </form>
               </details>
+              )}
             </div>
           );
         })}
@@ -1660,22 +1725,33 @@ adminExtendedRoutes.get('/events', requirePermission('content:draft'), async (c)
 
 adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
+  const wantsJson = c.req.header('X-Requested-With') === 'fetch' || (c.req.header('Accept') ?? '').includes('application/json');
   const form = await c.req.parseBody();
-  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
-  const requestedStatus = String(form.status ?? 'published') === 'draft' ? 'draft' : 'published';
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return wantsJson ? c.json({ ok: false, error: 'Invalid CSRF token. Please refresh and retry.' }, 403) : c.text('Invalid CSRF token', 403);
+  }
+  const requestedStatus = String(form.status ?? 'draft') === 'published' ? 'published' : 'draft';
   if (requestedStatus === 'published' && !hasPermission(session.user.role, 'content:publish')) {
-    return c.text('Forbidden: content:publish permission required to publish', 403);
+    const errMsg = 'Forbidden: content:publish permission required to publish events';
+    return wantsJson ? c.json({ ok: false, error: errMsg }, 403) : c.text(errMsg, 403);
   }
   const startDate = String(form.start_date ?? '').trim();
   const rawStartTime = String(form.start_time ?? '').trim();
   const startTime = rawStartTime || '10:00';
   const endTime = String(form.end_time ?? '').trim();
   if (rawStartTime && endTime && endTime <= rawStartTime) {
-    return c.redirect('/admin/events?error=End+time+must+be+after+start+time', 302);
+    return wantsJson
+      ? c.json({ ok: false, error: 'End time must be after start time.' }, 400)
+      : c.redirect('/admin/events?error=End+time+must+be+after+start+time', 302);
   }
   const startsAt = `${startDate}T${startTime}:00+05:30`;
   const endsAt = endTime ? `${startDate}T${endTime}:00+05:30` : null;
   const enTitle = String(form.en_title ?? '').trim();
+  if (!enTitle || !startDate) {
+    return wantsJson
+      ? c.json({ ok: false, error: 'Start date and English title are required.' }, 400)
+      : c.redirect('/admin/events?error=Date+and+English+title+are+required', 302);
+  }
   const rawKnTitle = String(form.kn_title ?? '').trim();
   const knTitle = rawKnTitle || enTitle;
   const knTrStatus = rawKnTitle ? 'reviewed' : 'missing';
@@ -1683,7 +1759,16 @@ adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c
   const knDesc = String(form.kn_desc ?? '').trim() || enDesc;
   const location = String(form.location ?? 'Jnanavahini Campus, Koppa').trim();
   const isSj = form.is_silver_jubilee ? 1 : 0;
-  const id = `evt_${crypto.randomUUID().slice(0, 12)}`;
+  const rawIdem = String(form.idempotency_key ?? '').trim();
+  const safeIdem = /^[a-zA-Z0-9_-]{8,48}$/.test(rawIdem) ? rawIdem : '';
+  const id = safeIdem ? `evt_${safeIdem}` : `evt_${crypto.randomUUID().slice(0, 12)}`;
+  if (safeIdem) {
+    const dup = await c.env.DB.prepare('SELECT id FROM events WHERE id = ?').bind(id).first<{ id: string }>().catch(() => null);
+    if (dup) {
+      const redirectUrl = requestedStatus === 'published' ? '/admin/events?msg=Event+published' : '/admin/events?msg=Event+saved+as+draft';
+      return wantsJson ? c.json({ ok: true, id, duplicate: true, redirectUrl }) : c.redirect(redirectUrl, 302);
+    }
+  }
   const slug = `${enTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${id.slice(-4)}`;
   const nowIso = new Date().toISOString();
 
@@ -1711,33 +1796,47 @@ adminExtendedRoutes.post('/events', requirePermission('content:draft'), async (c
     knBody: `${startsAt} ${location} ${knDesc}`,
   });
   await bumpContentVersion(c.env.DB);
-  return c.redirect(requestedStatus === 'published' ? '/admin/events?msg=Event+published' : '/admin/events?msg=Event+saved+as+draft', 302);
+  const redirectUrl = requestedStatus === 'published' ? '/admin/events?msg=Event+published' : '/admin/events?msg=Event+saved+as+draft';
+  return wantsJson ? c.json({ ok: true, id, status: requestedStatus, redirectUrl }) : c.redirect(redirectUrl, 302);
 });
 
 adminExtendedRoutes.post('/events/:id/edit', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
+  const wantsJson = c.req.header('X-Requested-With') === 'fetch' || (c.req.header('Accept') ?? '').includes('application/json');
   const form = await c.req.parseBody();
-  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) return c.text('Invalid CSRF token', 403);
+  if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
+    return wantsJson ? c.json({ ok: false, error: 'Invalid CSRF token. Please refresh and retry.' }, 403) : c.text('Invalid CSRF token', 403);
+  }
   const id = c.req.param('id');
   const existing = await c.env.DB.prepare('SELECT slug, status, cancelled_at, withdrawn_at FROM events WHERE id = ?')
     .bind(id)
     .first<{ slug?: string; status?: string; cancelled_at?: string | null; withdrawn_at?: string | null }>()
     .catch(() => null);
-  const targetStatus = existing?.status || 'published';
-  if (targetStatus === 'published' && !hasPermission(session.user.role, 'content:publish')) {
-    return c.text('Forbidden: content:publish permission required to edit published events', 403);
+  const canPublish = hasPermission(session.user.role, 'content:publish');
+  const existingStatus = existing?.status || 'published';
+  const requestedStatus = form.status ? (String(form.status) === 'draft' ? 'draft' : 'published') : existingStatus;
+  if (!canPublish && (existingStatus === 'published' || existing?.withdrawn_at || requestedStatus === 'published')) {
+    const errMsg = 'Forbidden: content:publish permission required to publish or edit published/withdrawn events';
+    return wantsJson ? c.json({ ok: false, error: errMsg }, 403) : c.text(errMsg, 403);
   }
+  const targetStatus = canPublish ? requestedStatus : 'draft';
   const startDate = String(form.start_date ?? '').trim();
   const rawStartTime = String(form.start_time ?? '').trim();
   const startTime = rawStartTime || '10:00';
   const endTime = String(form.end_time ?? '').trim();
   if (rawStartTime && endTime && endTime <= rawStartTime) {
-    return c.redirect('/admin/events?error=End+time+must+be+after+start+time', 302);
+    return wantsJson
+      ? c.json({ ok: false, error: 'End time must be after start time.' }, 400)
+      : c.redirect('/admin/events?error=End+time+must+be+after+start+time', 302);
   }
   const startsAt = `${startDate}T${startTime}:00+05:30`;
   const endsAt = endTime ? `${startDate}T${endTime}:00+05:30` : null;
   const enTitle = String(form.en_title ?? '').trim();
-  if (!enTitle || !startDate) return c.redirect('/admin/events?msg=Date+and+English+title+are+required', 302);
+  if (!enTitle || !startDate) {
+    return wantsJson
+      ? c.json({ ok: false, error: 'Start date and English title are required.' }, 400)
+      : c.redirect('/admin/events?msg=Date+and+English+title+are+required', 302);
+  }
   const rawKnTitle = String(form.kn_title ?? '').trim();
   const knTitle = rawKnTitle || enTitle;
   const knTrStatus = rawKnTitle ? 'reviewed' : 'missing';
@@ -1750,20 +1849,20 @@ adminExtendedRoutes.post('/events/:id/edit', requirePermission('content:draft'),
   try {
     await c.env.DB.batch([
       c.env.DB.prepare(
-        "UPDATE events SET starts_at = ?, ends_at = ?, location = ?, is_silver_jubilee = ?, version = COALESCE(version, 1) + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
-      ).bind(startsAt, endsAt, location, isSj, id),
+        "UPDATE events SET starts_at = ?, ends_at = ?, location = ?, status = ?, is_silver_jubilee = ?, version = COALESCE(version, 1) + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+      ).bind(startsAt, endsAt, location, targetStatus, isSj, id),
       c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
         .bind(id, 'en', enTitle, enDesc, 'original'),
       c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
         .bind(id, 'kn', knTitle, knDesc, knTrStatus),
       c.env.DB.prepare(
         'INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)',
-      ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'EDIT_EVENT', 'event', id, JSON.stringify({ title: enTitle })),
+      ).bind(`aud_${crypto.randomUUID()}`, session.userId, 'EDIT_EVENT', 'event', id, JSON.stringify({ title: enTitle, status: targetStatus })),
     ]);
   } catch {
     await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE events SET starts_at = ?, ends_at = ?, location = ?, is_silver_jubilee = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?")
-        .bind(startsAt, endsAt, location, isSj, id),
+      c.env.DB.prepare("UPDATE events SET starts_at = ?, ends_at = ?, location = ?, status = ?, is_silver_jubilee = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?")
+        .bind(startsAt, endsAt, location, targetStatus, isSj, id),
       c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
         .bind(id, 'en', enTitle, enDesc, 'original'),
       c.env.DB.prepare('INSERT OR REPLACE INTO events_i18n (event_id, lang, title, description, tr_status) VALUES (?, ?, ?, ?, ?)')
@@ -1794,7 +1893,8 @@ adminExtendedRoutes.post('/events/:id/edit', requirePermission('content:draft'),
     knBody: `${startsAt} ${location} ${knDesc}`,
   });
   await bumpContentVersion(c.env.DB);
-  return c.redirect('/admin/events?msg=Event+updated', 302);
+  const redirectUrl = '/admin/events?msg=Event+updated';
+  return wantsJson ? c.json({ ok: true, id, status: targetStatus, redirectUrl }) : c.redirect(redirectUrl, 302);
 });
 
 adminExtendedRoutes.post('/events/:id/cancel', requirePermission('content:publish'), async (c) => {

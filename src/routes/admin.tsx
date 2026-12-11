@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { Env } from '../env';
 import type { AuthVariables } from '../middleware/session';
 import { requirePermission } from '../middleware/require-role';
-import { canViewAuditEntry, hasPermission } from '../lib/auth/rbac';
+import { canViewAuditActorIdentity, canViewAuditEntry, hasPermission } from '../lib/auth/rbac';
 import {
   type AttentionItem,
   type CanonicalEvent,
@@ -267,10 +267,29 @@ adminRoutes.get('/', async (c) => {
               ? `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, u.email, u.role AS actor_role
                  FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
                  ORDER BY a.created_at DESC LIMIT 12`
-              : `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, u.email, u.role AS actor_role
-                 FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
-                 WHERE (u.role IS NULL OR u.role != 'owner')
-                 ORDER BY a.created_at DESC LIMIT 12`,
+              : session.user.role === 'admin'
+                ? `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, u.email, u.role AS actor_role
+                   FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
+                   WHERE (u.role IS NULL OR u.role != 'owner')
+                   ORDER BY a.created_at DESC LIMIT 12`
+                : session.user.role === 'admissions'
+                  ? `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, NULL AS email, u.role AS actor_role
+                     FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
+                     WHERE (u.role IS NULL OR u.role != 'owner')
+                       AND (a.target_type IN ('lead', 'alumni', 'message')
+                            OR a.action LIKE 'contact_%'
+                            OR a.action LIKE 'LEAD_%'
+                            OR a.action LIKE 'ALUMNI_%'
+                            OR a.action LIKE 'EMAIL_NOTIFICATION_%')
+                     ORDER BY a.created_at DESC LIMIT 12`
+                  : `SELECT a.action, a.target_type, a.target_id, a.meta_json, a.created_at, NULL AS email, u.role AS actor_role
+                     FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
+                     WHERE (u.role IS NULL OR u.role != 'owner')
+                       AND (a.target_type IN ('post', 'event', 'media', 'attention')
+                            OR a.action LIKE '%NOTICE%'
+                            OR a.action LIKE '%EVENT%'
+                            OR a.action LIKE '%MEDIA%')
+                     ORDER BY a.created_at DESC LIMIT 12`,
           )
           .all<Record<string, string>>(),
       ])
@@ -389,8 +408,9 @@ adminRoutes.get('/', async (c) => {
   }
 
   const visibleAuditRows = (auditRows?.results ?? []).filter((r) =>
-    canViewAuditEntry(session.user.role, r.actor_role),
+    canViewAuditEntry(session.user.role, r.actor_role, r.target_type, r.action),
   );
+  const showAuditActorEmails = canViewAuditActorIdentity(session.user.role);
   const crmAlertsCount = canCrm
     ? (openMsgsRow?.c ?? 0) + (photoRemovalRow?.c ?? 0) + (newLeadsRow?.c ?? 0)
     : 0;
@@ -711,37 +731,45 @@ adminRoutes.get('/', async (c) => {
         )}
       </div>
 
-      {/* 6. Recent Admin Activity Audit Log (Super Admin activity hidden from non-owner roles) */}
-      <div class="rounded-2xl border border-slate-200 overflow-hidden">
-        <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-          <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500">
-            RECENT ADMIN ACTIVITY AUDIT LOG
-          </h2>
-          <span class="text-[11px] text-slate-400">Cloudflare D1</span>
-        </div>
-        <div class="divide-y divide-slate-100">
-          {visibleAuditRows.length === 0 ? (
-            <div class="p-6 text-center text-xs text-slate-500">No audit entries recorded yet.</div>
-          ) : (
-            visibleAuditRows.map((row) => (
-              <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/70">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
-                    {formatAuditAction(String(row.action || ''))}
-                  </span>
-                  <span class="font-medium text-slate-800 truncate">{row.email || 'Public Visitor / System'}</span>
-                  {row.target_type && (
-                    <span class="text-slate-400 truncate">
-                      · {row.target_type}
+      {/* 6. Recent Activity Audit Log (Role-scoped; Super Admin & unauthorized domains hidden) */}
+      {(showAuditActorEmails || visibleAuditRows.length > 0) && (
+        <div class="rounded-2xl border border-slate-200 overflow-hidden">
+          <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h2 class="text-[11px] font-bold tracking-wider uppercase text-slate-500">
+              {session.user.role === 'admissions' ? 'RECENT ADMISSIONS ACTIVITY' : 'RECENT ADMIN ACTIVITY AUDIT LOG'}
+            </h2>
+            <span class="text-[11px] text-slate-400">Cloudflare D1</span>
+          </div>
+          <div class="divide-y divide-slate-100">
+            {visibleAuditRows.length === 0 ? (
+              <div class="p-6 text-center text-xs text-slate-500">No audit entries recorded yet.</div>
+            ) : (
+              visibleAuditRows.map((row) => (
+                <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/70">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+                      {formatAuditAction(String(row.action || ''))}
                     </span>
-                  )}
+                    <span class="font-medium text-slate-800 truncate">
+                      {showAuditActorEmails
+                        ? row.email || 'Public Visitor / System'
+                        : row.actor_role
+                          ? 'Authorized Staff'
+                          : 'Public Visitor / System'}
+                    </span>
+                    {row.target_type && (
+                      <span class="text-slate-400 truncate">
+                        · {row.target_type}
+                      </span>
+                    )}
+                  </div>
+                  <span class="text-[11px] text-slate-500 shrink-0">{formatIstTimestamp(row.created_at)}</span>
                 </div>
-                <span class="text-[11px] text-slate-500 shrink-0">{formatIstTimestamp(row.created_at)}</span>
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </AdminLayout>,
   );
 });
@@ -881,11 +909,15 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
         </a>
       </div>
 
-      {/* Publish New Campus Notice (Bilingual + Live Preview) */}
-      <form id="create-notice" data-notice-form="1" method="post" action="/admin/notices" class="p-5 rounded-2xl border border-slate-200 bg-white mb-7 space-y-4">
+      {/* Create / Publish Campus Notice (Bilingual + Live Preview) */}
+      <form id="create-notice" data-notice-form="1" data-async-save="1" method="post" action="/admin/notices" class="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white mb-7 space-y-4 overflow-hidden">
         <input type="hidden" name="csrf_token" value={session.csrfToken} />
+        <input type="hidden" name="idempotency_key" value={`idem_${crypto.randomUUID().slice(0, 12)}`} />
+        <div data-save-error="1" role="alert" class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold" />
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h1 class="font-heading text-lg font-bold text-forest-900">Publish New Campus Notice (Bilingual)</h1>
+          <h1 class="font-heading text-lg font-bold text-forest-900">
+            {canPublish ? 'Create / Publish Campus Notice (Bilingual)' : 'Create Notice Draft (Bilingual)'}
+          </h1>
           <button
             type="button"
             data-ai-translate="notice"
@@ -896,7 +928,7 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
+          <div class="min-w-0">
             <label for="notice-en-title" class="block text-xs font-semibold text-slate-700 mb-1">English Title *</label>
             <input
               id="notice-en-title"
@@ -906,7 +938,7 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
               class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
             />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="notice-kn-title" class="block text-xs font-semibold text-slate-700 mb-1">Kannada Title (optional)</label>
             <input
               id="notice-kn-title"
@@ -915,7 +947,7 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
               class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
             />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="notice-en-body" class="block text-xs font-semibold text-slate-700 mb-1">English Details</label>
             <textarea
               id="notice-en-body"
@@ -925,7 +957,7 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
               class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
             />
           </div>
-          <div>
+          <div class="min-w-0">
             <label for="notice-kn-body" class="block text-xs font-semibold text-slate-700 mb-1">Kannada Details (optional)</label>
             <textarea
               id="notice-kn-body"
@@ -937,26 +969,11 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-1">
-          <div>
-            <label for="notice-publish-at" class="block text-[11px] font-semibold text-slate-600 mb-1">Publish On (optional)</label>
-            <input id="notice-publish-at" name="publish_at" type="date" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
-          </div>
-          <div>
-            <label for="notice-expire-at" class="block text-[11px] font-semibold text-slate-600 mb-1">Expires On (optional)</label>
-            <input id="notice-expire-at" name="expire_at" type="date" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
-          </div>
-          <div>
-            <label for="notice-deadline-at" class="block text-[11px] font-semibold text-slate-600 mb-1">Deadline Date (optional)</label>
-            <input id="notice-deadline-at" name="deadline_at" type="date" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
-          </div>
-          <div>
-            <label for="notice-review-at" class="block text-[11px] font-semibold text-slate-600 mb-1">Review Date (optional)</label>
-            <input id="notice-review-at" name="review_at" type="date" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
-          </div>
-          <div>
-            <label for="notice-audience" class="block text-[11px] font-semibold text-slate-600 mb-1">Audience</label>
-            <select id="notice-audience" name="audience" class="w-full border border-slate-200 rounded-xl px-2.5 py-2 text-xs bg-white">
+        {/* Essentials: Audience, Category, Publishing & Schedule (Mobile-safe width) */}
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+          <div class="min-w-0">
+            <label for="notice-audience" class="block text-xs font-semibold text-slate-700 mb-1">Audience</label>
+            <select id="notice-audience" name="audience" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
               <option value="all">All (Campus-wide)</option>
               <option value="puc">PUC Students &amp; Parents</option>
               <option value="high_school">High School (8–10)</option>
@@ -965,44 +982,82 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
               <option value="admissions">Admissions</option>
             </select>
           </div>
-          <div>
-            <label for="notice-owner" class="block text-[11px] font-semibold text-slate-600 mb-1">Owner</label>
-            <input id="notice-owner" name="owner_label" placeholder="e.g., Principal Office" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-end gap-3">
-          <div>
+          <div class="min-w-0">
             <label for="notice-type" class="block text-xs font-semibold text-slate-700 mb-1">Category</label>
-            <select id="notice-type" name="type" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+            <select id="notice-type" name="type" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
               <option value="notice">Notice / Circular</option>
               <option value="achievement">Achievement</option>
               <option value="news">Campus News</option>
             </select>
           </div>
-          <div>
-            <label for="notice-linked-event" class="block text-xs font-semibold text-slate-700 mb-1">Linked Event (optional)</label>
-            <select id="notice-linked-event" name="linked_event_id" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white max-w-[220px]">
-              <option value="">None</option>
-              {linkableEvents.map((ev) => (
-                <option value={ev.id}>{ev.starts_at.slice(0, 10)} — {ev.title}</option>
-              ))}
-            </select>
+          {canPublish ? (
+            <div class="min-w-0">
+              <label for="notice-publish-at" class="block text-xs font-semibold text-slate-700 mb-1">Publish On (IST, optional)</label>
+              <input id="notice-publish-at" name="publish_at" type="date" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white" />
+            </div>
+          ) : null}
+          <div class="min-w-0">
+            <label for="notice-expire-at" class="block text-xs font-semibold text-slate-700 mb-1">Expires On (IST, optional)</label>
+            <input id="notice-expire-at" name="expire_at" type="date" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white" />
           </div>
-          <div>
-            <label for="notice-status" class="block text-xs font-semibold text-slate-700 mb-1">Publish Status</label>
-            <select id="notice-status" name="status" class="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
-              <option value="draft" selected>Save as Draft (Recommended)</option>
-              {canPublish && <option value="published">Publish / Schedule (uses Publish On date if future)</option>}
-            </select>
+        </div>
+
+        {/* Optional Review, Deadline & Linked Event */}
+        <details class="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+          <summary class="text-xs font-semibold text-slate-700 cursor-pointer select-none">
+            Optional: Review date, deadline, linked event &amp; owner
+          </summary>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mt-3">
+            <div class="min-w-0">
+              <label for="notice-deadline-at" class="block text-[11px] font-semibold text-slate-600 mb-1">Deadline Date (optional)</label>
+              <input id="notice-deadline-at" name="deadline_at" type="date" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
+            </div>
+            <div class="min-w-0">
+              <label for="notice-review-at" class="block text-[11px] font-semibold text-slate-600 mb-1">Review Date (optional)</label>
+              <input id="notice-review-at" name="review_at" type="date" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
+            </div>
+            <div class="min-w-0">
+              <label for="notice-linked-event" class="block text-[11px] font-semibold text-slate-600 mb-1">Linked Event (optional)</label>
+              <select id="notice-linked-event" name="linked_event_id" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white">
+                <option value="">None</option>
+                {linkableEvents.map((ev) => (
+                  <option value={ev.id}>{ev.starts_at.slice(0, 10)} — {ev.title}</option>
+                ))}
+              </select>
+            </div>
+            <div class="min-w-0">
+              <label for="notice-owner" class="block text-[11px] font-semibold text-slate-600 mb-1">Owner</label>
+              <input id="notice-owner" name="owner_label" placeholder="e.g., Principal Office" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
+            </div>
           </div>
-          <button
-            id="notice-submit-btn"
-            type="submit"
-            class="px-5 py-2 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-sm font-semibold transition-colors cursor-pointer"
-          >
-            Save Draft
-          </button>
+        </details>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          {canPublish ? (
+            <div class="min-w-0">
+              <label for="notice-status" class="block text-xs font-semibold text-slate-700 mb-1">Publish Status</label>
+              <select id="notice-status" name="status" class="w-full max-w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white">
+                <option value="draft" selected>Draft (Not public)</option>
+                <option value="published">Publish / Schedule</option>
+              </select>
+            </div>
+          ) : (
+            <div class="min-w-0">
+              <input id="notice-status" type="hidden" name="status" value="draft" />
+              <p class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                Editor accounts save notices as <strong>Draft</strong> for a Publisher or Admin to review and publish.
+              </p>
+            </div>
+          )}
+          <div class="min-w-0 sm:justify-self-end w-full sm:w-auto">
+            <button
+              id="notice-submit-btn"
+              type="submit"
+              class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-sm font-semibold transition-colors cursor-pointer"
+            >
+              Save Draft
+            </button>
+          </div>
         </div>
 
         {/* Live Bilingual Draft / Scheduled Preview (Admin-only, never public) */}
@@ -1026,13 +1081,15 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
             ⚠ Kannada title is empty — if published now, Kannada readers will see a labelled English fallback and a review task will be added.
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div data-preview-pane="en" class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1">
+            <div data-preview-pane="en" class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1.5">
               <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">English Public View</div>
+              <div id="preview-en-meta" class="text-[11px] font-medium text-forest-800 flex flex-wrap gap-1.5" />
               <div id="preview-en-title" class="text-sm font-bold text-forest-900">(Enter English title)</div>
               <p id="preview-en-body" class="text-xs text-slate-600 leading-relaxed">(Enter English details)</p>
             </div>
-            <div data-preview-pane="kn" class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1">
+            <div data-preview-pane="kn" class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1.5">
               <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">ಕನ್ನಡ ಸಾರ್ವಜನಿಕ ನೋಟ</div>
+              <div id="preview-kn-meta" class="text-[11px] font-medium text-forest-800 flex flex-wrap gap-1.5" />
               <div id="preview-kn-title" class="text-sm font-bold text-forest-900">(ಕನ್ನಡ ಶೀರ್ಷಿಕೆ)</div>
               <p id="preview-kn-body" class="text-xs text-slate-600 leading-relaxed">(ಕನ್ನಡ ವಿವರ)</p>
             </div>
@@ -1130,7 +1187,8 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
                       <input type="hidden" name="csrf_token" value={session.csrfToken} />
                       <button
                         type="submit"
-                        class="px-2.5 py-1.5 rounded-lg border border-emerald-200 hover:bg-emerald-50 text-emerald-800 text-xs font-medium cursor-pointer"
+                        data-focus-target={focusId === n.id ? 'review' : undefined}
+                        class="px-2.5 py-1.5 rounded-lg border border-emerald-200 hover:bg-emerald-50 text-emerald-800 text-xs font-medium cursor-pointer focus:outline-none focus:ring-2 focus:ring-forest-700"
                       >
                         ✓ Reconfirm +90d
                       </button>
@@ -1174,79 +1232,112 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
                   </a>
                 )}
               </div>
-              <details class="text-xs" open={focusId === n.id}>
-                <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">
-                  ✎ Edit Notice
-                </summary>
-                <form method="post" action={`/admin/notices/${n.id}/edit`} class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
-                  <input type="hidden" name="csrf_token" value={session.csrfToken} />
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    <div>
-                      <label class="block text-[11px] font-semibold text-slate-600 mb-1">English Title *</label>
-                      <input name="en_title" required value={n.en_title || ''} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
+              {!canPublish && (n.status === 'published' || withdrawn) ? (
+                <p class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  Published, scheduled, or withdrawn notices require Publisher / Admin permission to edit.
+                </p>
+              ) : (
+                <details class="text-xs" open={focusId === n.id}>
+                  <summary class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 cursor-pointer font-semibold text-forest-900 select-none">
+                    ✎ Edit Notice
+                  </summary>
+                  <form method="post" action={`/admin/notices/${n.id}/edit`} data-notice-edit-form="1" data-async-save="1" class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+                    <input type="hidden" name="csrf_token" value={session.csrfToken} />
+                    <div data-save-error="1" role="alert" class="hidden p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold" />
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      <div class="min-w-0">
+                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">English Title *</label>
+                        <input name="en_title" required value={n.en_title || ''} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
+                      </div>
+                      <div class="min-w-0">
+                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kannada Title</label>
+                        <input name="kn_title" value={n.kn_tr_status === 'missing' ? '' : (n.kn_title || '')} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
+                      </div>
+                      <div class="min-w-0">
+                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">English Details</label>
+                        <textarea name="en_body" rows={3} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.en_body || ''}</textarea>
+                      </div>
+                      <div class="min-w-0">
+                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kannada Details</label>
+                        <textarea name="kn_body" rows={3} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.kn_tr_status === 'missing' ? '' : (n.kn_body || '')}</textarea>
+                      </div>
                     </div>
-                    <div>
-                      <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kannada Title</label>
-                      <input name="kn_title" value={n.kn_tr_status === 'missing' ? '' : (n.kn_title || '')} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs" />
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
+                      <div class="min-w-0">
+                        <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Audience</label>
+                        <select name="audience" class="w-full max-w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">
+                          <option value="all" selected={!n.audience || n.audience === 'all'}>All (Campus-wide)</option>
+                          <option value="puc" selected={n.audience === 'puc'}>PUC Students &amp; Parents</option>
+                          <option value="high_school" selected={n.audience === 'high_school'}>High School (8–10)</option>
+                          <option value="primary" selected={n.audience === 'primary'}>Primary / Nachiketha</option>
+                          <option value="parents" selected={n.audience === 'parents'}>Parents</option>
+                          <option value="admissions" selected={n.audience === 'admissions'}>Admissions</option>
+                        </select>
+                      </div>
+                      {canPublish ? (
+                        <div class="min-w-0">
+                          <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Publish On (IST)</label>
+                          <input name="publish_at" type="date" value={(n.publish_at || '').slice(0, 10)} class="w-full max-w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
+                        </div>
+                      ) : null}
+                      <div class="min-w-0">
+                        <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Expires On</label>
+                        <input name="expire_at" type="date" value={(n.expire_at || '').slice(0, 10)} class="w-full max-w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
+                      </div>
+                      <div class="min-w-0">
+                        <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Deadline</label>
+                        <input name="deadline_at" type="date" value={(n.deadline_at || '').slice(0, 10)} class="w-full max-w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
+                      </div>
+                      <div class="min-w-0">
+                        <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Review Date</label>
+                        <input
+                          name="review_at"
+                          type="date"
+                          data-focus-target={focusId === n.id && !(canPublish && !withdrawn && n.review_at) ? 'review' : undefined}
+                          value={(n.review_at || '').slice(0, 10)}
+                          class="w-full max-w-full border border-slate-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-forest-700"
+                        />
+                      </div>
+                      <div class="min-w-0">
+                        <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Owner</label>
+                        <input name="owner_label" value={n.owner_label || ''} class="w-full max-w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
+                      </div>
                     </div>
-                    <div>
-                      <label class="block text-[11px] font-semibold text-slate-600 mb-1">English Details</label>
-                      <textarea name="en_body" rows={3} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.en_body || ''}</textarea>
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kannada Details</label>
-                      <textarea name="kn_body" rows={3} class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs">{n.kn_tr_status === 'missing' ? '' : (n.kn_body || '')}</textarea>
-                    </div>
-                  </div>
-                  <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                    <div>
-                      <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Publish On</label>
-                      <input name="publish_at" type="date" value={(n.publish_at || '').slice(0, 10)} class="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
-                    </div>
-                    <div>
-                      <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Expires On</label>
-                      <input name="expire_at" type="date" value={(n.expire_at || '').slice(0, 10)} class="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
-                    </div>
-                    <div>
-                      <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Deadline</label>
-                      <input name="deadline_at" type="date" value={(n.deadline_at || '').slice(0, 10)} class="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
-                    </div>
-                    <div>
-                      <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Review Date</label>
-                      <input name="review_at" type="date" value={(n.review_at || '').slice(0, 10)} class="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
-                    </div>
-                    <div>
-                      <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Owner</label>
-                      <input name="owner_label" value={n.owner_label || ''} class="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs" />
-                    </div>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <select name="type" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
-                      <option value="notice" selected={n.type === 'notice'}>Notice / Circular</option>
-                      <option value="achievement" selected={n.type === 'achievement'}>Achievement</option>
-                      <option value="news" selected={n.type === 'news'}>Campus News</option>
-                    </select>
-                    <select name="linked_event_id" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white max-w-[200px]">
-                      <option value="">No Linked Event</option>
-                      {linkableEvents.map((ev) => (
-                        <option value={ev.id} selected={n.linked_event_id === ev.id}>{ev.starts_at.slice(0, 10)} — {ev.title}</option>
-                      ))}
-                    </select>
-                    <select name="status" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
-                      <option value="draft" selected={n.status === 'draft'}>Draft</option>
-                      {(canPublish || n.status === 'published') && (
-                        <option value="published" selected={n.status === 'published'}>Published</option>
+                    <p data-edit-result-summary="1" class="text-[11px] text-forest-900 bg-emerald-50/70 border border-emerald-200 rounded-lg px-2.5 py-1.5 font-medium">
+                      {n.status === 'draft' ? 'Saved as Draft — not visible publicly until published.' : 'Published notice.'}
+                    </p>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                      <select name="type" class="w-full max-w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                        <option value="notice" selected={n.type === 'notice'}>Notice / Circular</option>
+                        <option value="achievement" selected={n.type === 'achievement'}>Achievement</option>
+                        <option value="news" selected={n.type === 'news'}>Campus News</option>
+                      </select>
+                      <select name="linked_event_id" class="w-full max-w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                        <option value="">No Linked Event</option>
+                        {linkableEvents.map((ev) => (
+                          <option value={ev.id} selected={n.linked_event_id === ev.id}>{ev.starts_at.slice(0, 10)} — {ev.title}</option>
+                        ))}
+                      </select>
+                      {canPublish ? (
+                        <select name="status" class="w-full max-w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                          <option value="draft" selected={n.status === 'draft'}>Draft (Not public)</option>
+                          <option value="published" selected={n.status === 'published'}>Publish / Schedule</option>
+                        </select>
+                      ) : (
+                        <input type="hidden" name="status" value="draft" />
                       )}
-                    </select>
-                    <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
-                      Save Changes
-                    </button>
-                    <button type="button" data-close-details="1" class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-semibold cursor-pointer">
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              </details>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button type="submit" data-edit-submit-btn="1" class="px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
+                        {n.status === 'draft' ? 'Save Draft' : 'Publish Now'}
+                      </button>
+                      <button type="button" data-close-details="1" class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-semibold cursor-pointer">
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </details>
+              )}
             </div>
           );
         })}
@@ -1257,26 +1348,31 @@ adminRoutes.get('/notices', requirePermission('content:draft'), async (c) => {
 
 adminRoutes.post('/notices', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
+  const wantsJson = c.req.header('X-Requested-With') === 'fetch' || (c.req.header('Accept') ?? '').includes('application/json');
   const form = await c.req.parseBody();
   if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
-    return c.text('Invalid CSRF token', 403);
+    return wantsJson ? c.json({ ok: false, error: 'Invalid CSRF token. Please refresh and retry.' }, 403) : c.text('Invalid CSRF token', 403);
   }
   const enTitle = String(form.en_title ?? '').trim();
-  if (!enTitle) return c.redirect('/admin/notices?msg=English+title+is+required', 302);
+  if (!enTitle) {
+    return wantsJson ? c.json({ ok: false, error: 'English title is required.' }, 400) : c.redirect('/admin/notices?msg=English+title+is+required', 302);
+  }
   const rawKnTitle = String(form.kn_title ?? '').trim();
   const knTitle = rawKnTitle || enTitle;
   const knTrStatus = rawKnTitle ? 'reviewed' : 'missing';
   const enBody = sanitizeHtml(String(form.en_body ?? '').trim());
   const knBody = sanitizeHtml(String(form.kn_body ?? '').trim() || enBody);
   const type = ['notice', 'circular', 'achievement', 'news'].includes(String(form.type)) ? String(form.type) : 'notice';
+  const canPublish = hasPermission(session.user.role, 'content:publish');
   const requestedStatus = String(form.status) === 'published' ? 'published' : 'draft';
-  if (requestedStatus === 'published' && !hasPermission(session.user.role, 'content:publish')) {
-    return c.text('Forbidden: content:publish permission required to publish', 403);
+  const rawPublishAt = String(form.publish_at ?? '').trim();
+  if (!canPublish && (requestedStatus === 'published' || rawPublishAt)) {
+    const errMsg = 'Forbidden: content:publish permission required to publish or schedule notices';
+    return wantsJson ? c.json({ ok: false, error: errMsg }, 403) : c.text(errMsg, 403);
   }
   const status = requestedStatus;
 
   const nowIso = new Date().toISOString();
-  const rawPublishAt = String(form.publish_at ?? '').trim();
   const publishAt = rawPublishAt || (status === 'published' ? nowIso : null);
   const expireAt = String(form.expire_at ?? '').trim() || null;
   const deadlineAt = String(form.deadline_at ?? '').trim() || null;
@@ -1285,7 +1381,16 @@ adminRoutes.post('/notices', requirePermission('content:draft'), async (c) => {
   const audience = String(form.audience ?? 'all').trim() || 'all';
   const ownerLabel = String(form.owner_label ?? '').trim() || null;
 
-  const id = `post_${crypto.randomUUID()}`;
+  const rawIdem = String(form.idempotency_key ?? '').trim();
+  const safeIdem = /^[a-zA-Z0-9_-]{8,48}$/.test(rawIdem) ? rawIdem : '';
+  const id = safeIdem ? `post_${safeIdem}` : `post_${crypto.randomUUID()}`;
+  if (safeIdem) {
+    const dup = await c.env.DB.prepare('SELECT id FROM posts WHERE id = ?').bind(id).first<{ id: string }>().catch(() => null);
+    if (dup) {
+      const redirectUrl = status === 'published' ? '/admin/notices?msg=Notice+published+successfully' : '/admin/notices?msg=Notice+saved+as+draft';
+      return wantsJson ? c.json({ ok: true, id, duplicate: true, redirectUrl }) : c.redirect(redirectUrl, 302);
+    }
+  }
   const slug = `${enTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${id.slice(-6)}`;
 
   try {
@@ -1346,7 +1451,9 @@ adminRoutes.post('/notices', requirePermission('content:draft'), async (c) => {
       ]);
     } catch (err) {
       console.error('POST /admin/notices D1 error:', err);
-      return c.redirect('/admin/notices?msg=Error+saving+notice.+Please+try+again', 302);
+      return wantsJson
+        ? c.json({ ok: false, error: 'Could not save notice right now. Your text is preserved — please retry.' }, 500)
+        : c.redirect('/admin/notices?msg=Error+saving+notice.+Please+try+again', 302);
     }
   }
 
@@ -1372,45 +1479,68 @@ adminRoutes.post('/notices', requirePermission('content:draft'), async (c) => {
   } catch (err) {
     console.warn('bumpContentVersion skipped:', err);
   }
-  return c.redirect(
-    status === 'published' ? '/admin/notices?msg=Notice+published+successfully' : '/admin/notices?msg=Notice+saved+as+draft',
-    302,
-  );
+  const effectiveAfter = getNoticeEffectiveStatus({ id, slug, status, publish_at: publishAt, expire_at: expireAt }, nowIso);
+  const redirectUrl =
+    effectiveAfter === 'scheduled'
+      ? `/admin/notices?msg=${encodeURIComponent(`Notice scheduled for ${(publishAt || '').slice(0, 10)} (IST)`)}`
+      : status === 'published'
+        ? '/admin/notices?msg=Notice+published+successfully'
+        : '/admin/notices?msg=Notice+saved+as+draft';
+  return wantsJson ? c.json({ ok: true, id, status: effectiveAfter, redirectUrl }) : c.redirect(redirectUrl, 302);
 });
 
 adminRoutes.post('/notices/:id/edit', requirePermission('content:draft'), async (c) => {
   const session = c.get('session')!;
+  const wantsJson = c.req.header('X-Requested-With') === 'fetch' || (c.req.header('Accept') ?? '').includes('application/json');
   const form = await c.req.parseBody();
   if (!verifyCsrfToken(session.csrfToken, String(form.csrf_token ?? ''))) {
-    return c.text('Invalid CSRF token', 403);
+    return wantsJson ? c.json({ ok: false, error: 'Invalid CSRF token. Please refresh and retry.' }, 403) : c.text('Invalid CSRF token', 403);
   }
   const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT slug, status, publish_at, withdrawn_at FROM posts WHERE id = ?')
+    .bind(id)
+    .first<{ slug?: string; status?: string; publish_at?: string | null; withdrawn_at?: string | null }>()
+    .catch(() => null);
+
+  const canPublish = hasPermission(session.user.role, 'content:publish');
+  const requestedStatus = String(form.status) === 'published' ? 'published' : 'draft';
+  const rawPublishAt = String(form.publish_at ?? '').trim();
+  const existingPublishDate = (existing?.publish_at ?? '').slice(0, 10);
+
+  if (!canPublish) {
+    if (requestedStatus === 'published') {
+      const errMsg = 'Forbidden: content:publish permission required to publish or schedule notices';
+      return wantsJson ? c.json({ ok: false, error: errMsg }, 403) : c.text(errMsg, 403);
+    }
+    if (existing?.status === 'published' || existing?.withdrawn_at) {
+      const errMsg = 'Forbidden: content:publish permission required to modify published, scheduled, or withdrawn notices';
+      return wantsJson ? c.json({ ok: false, error: errMsg }, 403) : c.text(errMsg, 403);
+    }
+    if (rawPublishAt && rawPublishAt !== existingPublishDate) {
+      const errMsg = 'Forbidden: content:publish permission required to set or change publish schedule';
+      return wantsJson ? c.json({ ok: false, error: errMsg }, 403) : c.text(errMsg, 403);
+    }
+  }
+
   const enTitle = String(form.en_title ?? '').trim();
-  if (!enTitle) return c.redirect('/admin/notices?msg=English+title+is+required', 302);
+  if (!enTitle) {
+    return wantsJson ? c.json({ ok: false, error: 'English title is required.' }, 400) : c.redirect('/admin/notices?msg=English+title+is+required', 302);
+  }
   const rawKnTitle = String(form.kn_title ?? '').trim();
   const knTitle = rawKnTitle || enTitle;
   const knTrStatus = rawKnTitle ? 'reviewed' : 'missing';
   const enBody = sanitizeHtml(String(form.en_body ?? '').trim());
   const knBody = sanitizeHtml(String(form.kn_body ?? '').trim() || enBody);
   const type = ['notice', 'circular', 'achievement', 'news'].includes(String(form.type)) ? String(form.type) : 'notice';
-  const requestedStatus = String(form.status) === 'published' ? 'published' : 'draft';
-  if (requestedStatus === 'published' && !hasPermission(session.user.role, 'content:publish')) {
-    return c.text('Forbidden: content:publish permission required to publish', 403);
-  }
   const status = requestedStatus;
   const nowIso = new Date().toISOString();
-  const rawPublishAt = String(form.publish_at ?? '').trim();
   const publishAt = rawPublishAt || (status === 'published' ? nowIso : null);
   const expireAt = String(form.expire_at ?? '').trim() || null;
   const deadlineAt = String(form.deadline_at ?? '').trim() || null;
   const reviewAt = String(form.review_at ?? '').trim() || null;
   const linkedEventId = String(form.linked_event_id ?? '').trim() || null;
+  const audience = String(form.audience ?? 'all').trim() || 'all';
   const ownerLabel = String(form.owner_label ?? '').trim() || null;
-
-  const existing = await c.env.DB.prepare('SELECT slug, withdrawn_at FROM posts WHERE id = ?')
-    .bind(id)
-    .first<{ slug?: string; withdrawn_at?: string | null }>()
-    .catch(() => null);
   const slug = existing?.slug || id;
 
   try {
@@ -1418,9 +1548,9 @@ adminRoutes.post('/notices/:id/edit', requirePermission('content:draft'), async 
       c.env.DB.prepare(
         `UPDATE posts
          SET type = ?, status = ?, publish_at = ?, expire_at = ?, deadline_at = ?, review_at = ?,
-             linked_event_id = ?, owner_label = ?, version = COALESCE(version, 1) + 1, updated_at = ?
+             linked_event_id = ?, audience = ?, owner_label = ?, version = COALESCE(version, 1) + 1, updated_at = ?
          WHERE id = ?`,
-      ).bind(type, status, publishAt, expireAt, deadlineAt, reviewAt, linkedEventId, ownerLabel, nowIso, id),
+      ).bind(type, status, publishAt, expireAt, deadlineAt, reviewAt, linkedEventId, audience, ownerLabel, nowIso, id),
       c.env.DB.prepare(
         'INSERT OR REPLACE INTO posts_i18n (post_id, lang, title, excerpt, body_html, tr_status) VALUES (?, ?, ?, ?, ?, ?)',
       ).bind(id, 'en', enTitle, enBody.slice(0, 220), `<p>${enBody}</p>`, 'original'),
@@ -1461,7 +1591,15 @@ adminRoutes.post('/notices/:id/edit', requirePermission('content:draft'), async 
     knBody,
   });
   await bumpContentVersion(c.env.DB);
-  return c.redirect('/admin/notices?msg=Notice+updated+successfully', 302);
+  const effectiveAfter = getNoticeEffectiveStatus(
+    { id, slug, status, publish_at: publishAt, expire_at: expireAt, withdrawn_at: existing?.withdrawn_at ?? null },
+    nowIso,
+  );
+  const redirectUrl =
+    effectiveAfter === 'scheduled'
+      ? `/admin/notices?msg=${encodeURIComponent(`Notice scheduled for ${(publishAt || '').slice(0, 10)} (IST)`)}`
+      : '/admin/notices?msg=Notice+updated+successfully';
+  return wantsJson ? c.json({ ok: true, id, status: effectiveAfter, redirectUrl }) : c.redirect(redirectUrl, 302);
 });
 
 adminRoutes.post('/notices/:id/withdraw', requirePermission('content:publish'), async (c) => {
