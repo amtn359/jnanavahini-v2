@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   type CanonicalEvent,
   type CanonicalNotice,
+  type UpcomingEventRecord,
+  buildUpcomingEventsListResponse,
   computeAttentionQueue,
+  filterLinksByContentType,
+  isUpcomingEventsListQuery,
   computeCancelUntil,
   detectRequestedContentType,
   effectiveEventEndIso,
@@ -336,5 +340,157 @@ describe('Staging Freshness Fixes (FRESH-BUG-01 through FRESH-BUG-04)', () => {
         nowIso,
       ),
     ).toBe(false);
+  });
+});
+
+describe('JnanaMitra Event Answers Regression Suite (JM-EVT-01 & JM-EVT-02: T1–T6)', () => {
+  it('T1: returns localized empty-state reply and Events Calendar link when no upcoming events exist (EN & KN)', () => {
+    const nowIso = '2026-12-11T16:19:00Z'; // 9:49 PM IST (after 9:48 PM end)
+    const completedOnly: UpcomingEventRecord[] = [
+      {
+        id: 'evt_done',
+        slug: 'qa-event-done',
+        starts_at: '2026-12-11T21:43:00+05:30',
+        ends_at: '2026-12-11T21:48:00+05:30',
+        location: 'QA Room',
+        status: 'published',
+        title: 'QA Completed Event',
+      },
+    ];
+
+    const enQ = 'What upcoming campus events are currently scheduled? Link to the Events Calendar. Do not include completed events.';
+    expect(isUpcomingEventsListQuery(enQ)).toBe(true);
+    const enRes = buildUpcomingEventsListResponse({ lang: 'en', sourceOk: true, events: completedOnly, nowIso });
+    expect(enRes.outcome).toBe('empty');
+    expect(enRes.answer).toContain('no upcoming campus events');
+    expect(enRes.answer.toLowerCase()).not.toContain('midday');
+    expect(enRes.answer.toLowerCase()).not.toContain('timing');
+    expect(enRes.links).toEqual([{ label: 'Events Calendar', url: '/en/events' }]);
+
+    const knQ = 'ಪ್ರಸ್ತುತ ಮುಂಬರುವ ಕ್ಯಾಂಪಸ್ ಕಾರ್ಯಕ್ರಮಗಳು ಯಾವುವು?';
+    expect(isUpcomingEventsListQuery(knQ)).toBe(true);
+    const knRes = buildUpcomingEventsListResponse({ lang: 'kn', sourceOk: true, events: completedOnly, nowIso });
+    expect(knRes.outcome).toBe('empty');
+    expect(knRes.answer).toContain('ಮುಂಬರುವ ಯಾವುದೇ ಕ್ಯಾಂಪಸ್ ಕಾರ್ಯಕ್ರಮಗಳು ಪ್ರಕಟವಾಗಿಲ್ಲ');
+    expect(knRes.links).toEqual([{ label: 'ಕಾರ್ಯಕ್ರಮಗಳ ಕ್ಯಾಲೆಂಡರ್', url: '/kn/events' }]);
+  });
+
+  it('T2: returns explicit verification-unavailable reply with calendar link when calendar source fails', () => {
+    const enRes = buildUpcomingEventsListResponse({ lang: 'en', sourceOk: false, events: [] });
+    expect(enRes.outcome).toBe('unavailable');
+    expect(enRes.answer.toLowerCase()).toContain('could not verify');
+    expect(enRes.answer.toLowerCase()).not.toContain('no upcoming');
+    expect(enRes.links).toEqual([{ label: 'Events Calendar', url: '/en/events' }]);
+
+    const knRes = buildUpcomingEventsListResponse({ lang: 'kn', sourceOk: false, events: [] });
+    expect(knRes.outcome).toBe('unavailable');
+    expect(knRes.links).toEqual([{ label: 'ಕಾರ್ಯಕ್ರಮಗಳ ಕ್ಯಾಲೆಂಡರ್', url: '/kn/events' }]);
+  });
+
+  it('T3: fixed clock with upcoming, in-progress, just-completed (at exact end), cancelled, and withdrawn events', () => {
+    // Fixed clock: 2026-12-11 21:48:00 IST = 2026-12-11T16:18:00Z
+    const nowIso = '2026-12-11T16:18:00Z';
+    const records: UpcomingEventRecord[] = [
+      {
+        id: 'evt_up',
+        slug: 'evt-up',
+        starts_at: '2026-12-12T10:00:00+05:30',
+        ends_at: '2026-12-12T12:00:00+05:30',
+        location: 'Main Hall',
+        status: 'published',
+        title: 'Upcoming Science Fair',
+      },
+      {
+        id: 'evt_live',
+        slug: 'evt-live',
+        starts_at: '2026-12-11T21:40:00+05:30',
+        ends_at: '2026-12-11T21:55:00+05:30',
+        location: 'Auditorium',
+        status: 'published',
+        title: 'Live Evening Assembly',
+      },
+      {
+        id: 'evt_exact_end',
+        slug: 'evt-end',
+        starts_at: '2026-12-11T21:43:00+05:30',
+        ends_at: '2026-12-11T21:48:00+05:30',
+        location: 'QA Room',
+        status: 'published',
+        title: 'Just Completed QA Event',
+      },
+      {
+        id: 'evt_cancel',
+        slug: 'evt-cancel',
+        starts_at: '2026-12-13T10:00:00+05:30',
+        status: 'published',
+        cancelled_at: '2026-12-11T10:00:00Z',
+        title: 'Cancelled Sports Meet',
+      },
+      {
+        id: 'evt_wd',
+        slug: 'evt-wd',
+        starts_at: '2026-12-14T10:00:00+05:30',
+        status: 'published',
+        withdrawn_at: '2026-12-11T10:00:00Z',
+        title: 'Withdrawn Draft Event',
+      },
+    ];
+
+    expect(getEventTemporalStatus(records[2]!, nowIso)).toBe('completed');
+    const listRes = buildUpcomingEventsListResponse({ lang: 'en', sourceOk: true, events: records, nowIso });
+    expect(listRes.outcome).toBe('nonempty');
+    expect(listRes.answer).toContain('[Upcoming] Upcoming Science Fair');
+    expect(listRes.answer).toContain('[In progress] Live Evening Assembly');
+    expect(listRes.answer).not.toContain('Just Completed QA Event');
+    expect(listRes.answer).not.toContain('Cancelled Sports Meet');
+    expect(listRes.answer).not.toContain('Withdrawn Draft Event');
+  });
+
+  it('T4: exact Event reply strips unrelated Notice link chips sharing the same title prefix', () => {
+    const q = 'What is the status and marker of QA Freshness 2099 Event (STAGING TEST ONLY)?';
+    expect(isUpcomingEventsListQuery(q)).toBe(false);
+    expect(detectRequestedContentType(q)).toBe('event');
+
+    const rawLinks = [
+      { label: 'QA Freshness 2099 Event (STAGING TEST ONLY)', url: '/en/events/evt_2099' },
+      { label: 'QA Freshness 2099 Notice (STAGING TEST ONLY)', url: '/en/notices/qa-freshness-2099-notice' },
+      { label: 'Events Calendar', url: '/en/events' },
+      { label: 'Events Calendar', url: '/en/events' },
+    ];
+    const filtered = filterLinksByContentType(rawLinks, 'event');
+    expect(filtered).toEqual([
+      { label: 'QA Freshness 2099 Event (STAGING TEST ONLY)', url: '/en/events/evt_2099' },
+      { label: 'Events Calendar', url: '/en/events' },
+    ]);
+  });
+
+  it('T5: exact Notice query cites its direct URL, combined query preserves both, and withdrawn is excluded', () => {
+    const noticeQ = 'What is the marker in QA Freshness 2099 Notice (STAGING TEST ONLY)?';
+    expect(detectRequestedContentType(noticeQ)).toBe('post');
+    const noticeLinks = filterLinksByContentType(
+      [
+        { label: 'QA Freshness 2099 Notice', url: '/en/notices/qa-freshness-2099-notice' },
+        { label: 'QA Freshness 2099 Event', url: '/en/events/evt_2099' },
+      ],
+      'post',
+    );
+    expect(noticeLinks).toEqual([{ label: 'QA Freshness 2099 Notice', url: '/en/notices/qa-freshness-2099-notice' }]);
+
+    const combinedQ = 'Compare QA Freshness 2099 Notice and QA Freshness 2099 Event';
+    expect(detectRequestedContentType(combinedQ)).toBeNull();
+    const combinedLinks = filterLinksByContentType(
+      [
+        { label: 'QA Freshness 2099 Notice', url: '/en/notices/qa-freshness-2099-notice' },
+        { label: 'QA Freshness 2099 Event', url: '/en/events/evt_2099' },
+      ],
+      null,
+    );
+    expect(combinedLinks).toHaveLength(2);
+  });
+
+  it('T6: ordinary Campus Life questions about daily timings or meals do NOT trigger upcoming events list handler', () => {
+    expect(isUpcomingEventsListQuery('What are the daily school timings and midday meals?')).toBe(false);
+    expect(isUpcomingEventsListQuery('Tell me about morning assembly and Sharada Prasada')).toBe(false);
+    expect(isUpcomingEventsListQuery('ಶಾಲೆಯ ಸಮಯ ಮತ್ತು ಮಧ್ಯಾಹ್ನದ ಊಟದ ಬಗ್ಗೆ ತಿಳಿಸಿ')).toBe(false);
   });
 });

@@ -258,10 +258,144 @@ export function normalizeTitleForMatch(input: string): string {
 export function detectRequestedContentType(query: string): 'post' | 'event' | null {
   const q = query.toLowerCase();
   const asksNotice = /\b(notice|notices|circular|circulars|announcement|announcements)\b|ಸೂಚನೆ|ಪ್ರಕಟಣೆ/.test(q);
-  const asksEvent = /\b(event|events|calendar|program|programme|schedule|upcoming)\b|ಕಾರ್ಯಕ್ರಮ|ಕ್ಯಾಲೆಂಡರ್/.test(q);
+  const asksEvent = /\b(event|events|calendar|program|programme|upcoming)\b|ಕಾರ್ಯಕ್ರಮ|ಕ್ಯಾಲೆಂಡರ್/.test(q);
   if (asksNotice && !asksEvent) return 'post';
   if (asksEvent && !asksNotice) return 'event';
   return null;
+}
+
+/**
+ * Detects an explicit request for the list of current / upcoming campus events
+ * (distinct from exact named-event queries and distinct from general Campus Life / timings FAQs).
+ */
+export function isUpcomingEventsListQuery(query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return false;
+  // Never hijack combined Notice + Event queries
+  if (/\b(notice|notices|circular|circulars)\b|ಸೂಚನೆ/.test(q)) return false;
+  // Never hijack exact named-event status/marker/venue probes
+  if (/\b(marker|venue|location|room|status of|is the .* (upcoming|in progress|completed)|staging test only|qa freshness)\b/i.test(q)) {
+    return false;
+  }
+  const enList =
+    /\b(what|which|any|list|show|are there)\b.*\b(upcoming|current|scheduled|next)\b.*\b(campus\s+)?events?\b/i.test(q) ||
+    /^\s*(upcoming|current|next)\s+(campus\s+)?events?\b/i.test(q) ||
+    /\bupcoming\s+(campus\s+)?events?\b/i.test(q);
+  const knList =
+    /(ಮುಂಬರುವ|ಪ್ರಸ್ತುತ|ಈಗಿನ).*(ಕಾರ್ಯಕ್ರಮ|ಕಾರ್ಯಕ್ರಮಗಳು)|ಕಾರ್ಯಕ್ರಮಗಳು.*(ಯಾವುವು|ಇವೆಯೇ|ಪ್ರಕಟವಾಗಿವೆ|ನಿಗದಿಯಾಗಿವೆ)/.test(q);
+  return enList || knList;
+}
+
+export interface UpcomingEventRecord extends CanonicalEvent {
+  title: string;
+  description?: string | null;
+}
+
+export interface UpcomingEventsListResult {
+  outcome: 'nonempty' | 'empty' | 'unavailable';
+  answer: string;
+  links: Array<{ label: string; url: string }>;
+}
+
+function formatEventShortIst(startsAt: string, endsAt: string | null | undefined, lang: 'en' | 'kn'): string {
+  const datePart = (startsAt || '').slice(0, 10);
+  const startTime = (startsAt || '').slice(11, 16);
+  const endTime = (endsAt || '').slice(11, 16);
+  if (startTime) {
+    return `${datePart}, ${startTime}${endTime ? `–${endTime}` : ''} IST`;
+  }
+  return lang === 'kn' ? `${datePart} (ದಿನಾಂಕ)` : datePart;
+}
+
+/**
+ * Deterministic response builder for upcoming campus events list queries (JM-EVT-01).
+ * Separates nonempty list, verified empty list, and source-unavailable outcomes.
+ */
+export function buildUpcomingEventsListResponse(input: {
+  lang: 'en' | 'kn';
+  sourceOk: boolean;
+  events: UpcomingEventRecord[];
+  nowIso?: string;
+}): UpcomingEventsListResult {
+  const { lang, sourceOk } = input;
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const calLink = {
+    label: lang === 'kn' ? 'ಕಾರ್ಯಕ್ರಮಗಳ ಕ್ಯಾಲೆಂಡರ್' : 'Events Calendar',
+    url: `/${lang}/events`,
+  };
+
+  if (!sourceOk) {
+    return {
+      outcome: 'unavailable',
+      answer:
+        lang === 'kn'
+          ? 'ಸದ್ಯಕ್ಕೆ ನೇರ ಕಾರ್ಯಕ್ರಮಗಳ ಕ್ಯಾಲೆಂಡರ್ ಪರಿಶೀಲಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಇತ್ತೀಚಿನ ವೇಳಾಪಟ್ಟಿಗಾಗಿ ದಯವಿಟ್ಟು ಕಾರ್ಯಕ್ರಮಗಳ ಕ್ಯಾಲೆಂಡರ್ ನೋಡಿ.'
+          : 'I could not verify the live Events Calendar right now. Please check the Events Calendar directly for the latest schedule.',
+      links: [calLink],
+    };
+  }
+
+  const qualifying = input.events.filter((ev) => isEventUpcomingNow(ev, nowIso));
+  if (qualifying.length === 0) {
+    return {
+      outcome: 'empty',
+      answer:
+        lang === 'kn'
+          ? 'ಸದ್ಯಕ್ಕೆ ಮುಂಬರುವ ಯಾವುದೇ ಕ್ಯಾಂಪಸ್ ಕಾರ್ಯಕ್ರಮಗಳು ಪ್ರಕಟವಾಗಿಲ್ಲ. ಹೊಸ ಪ್ರಕಟಣೆಗಳಿಗಾಗಿ ಕಾರ್ಯಕ್ರಮಗಳ ಕ್ಯಾಲೆಂಡರ್ ನೋಡಿ.'
+          : 'There are no upcoming campus events listed right now. Check the Events Calendar for new announcements.',
+      links: [calLink],
+    };
+  }
+
+  const lines = qualifying.slice(0, 6).map((ev) => {
+    const st = getEventTemporalStatus(ev, nowIso);
+    const statusLabel =
+      st === 'in_progress'
+        ? lang === 'kn'
+          ? 'ಪ್ರಗತಿಯಲ್ಲಿದೆ'
+          : 'In progress'
+        : lang === 'kn'
+          ? 'ಮುಂಬರುವ'
+          : 'Upcoming';
+    const when = formatEventShortIst(ev.starts_at, ev.ends_at, lang);
+    const loc = ev.location ? ` — ${ev.location}` : '';
+    return `• [${statusLabel}] ${ev.title} (${when}${loc})`;
+  });
+
+  const header =
+    lang === 'kn'
+      ? 'ಪ್ರಸ್ತುತ ನಿಗದಿಯಾಗಿರುವ ಮುಂಬರುವ ಕ್ಯಾಂಪಸ್ ಕಾರ್ಯಕ್ರಮಗಳು:'
+      : 'Currently scheduled upcoming campus events:';
+
+  return {
+    outcome: 'nonempty',
+    answer: `${header}\n${lines.join('\n')}`,
+    links: [calLink],
+  };
+}
+
+/**
+ * Strips cross-type links when an explicit Notice or Event intent was requested,
+ * preserving only explicitly approved cross-links (e.g., linked_event_id) and deduplicating by URL.
+ */
+export function filterLinksByContentType(
+  links: Array<{ label: string; url: string }>,
+  requestedType: 'post' | 'event' | null,
+  allowedCrossUrls: string[] = [],
+): Array<{ label: string; url: string }> {
+  const allowed = new Set(allowedCrossUrls);
+  const seen = new Set<string>();
+  const out: Array<{ label: string; url: string }> = [];
+  for (const link of links) {
+    if (!link.url || seen.has(link.url)) continue;
+    const isNoticeUrl = /\/(en|kn)\/notices(\/|$)/.test(link.url);
+    const isEventUrl = /\/(en|kn)\/(events|calendar\.ics)(\/|$)/.test(link.url);
+    if (requestedType === 'event' && isNoticeUrl && !allowed.has(link.url)) continue;
+    if (requestedType === 'post' && isEventUrl && !allowed.has(link.url)) continue;
+    seen.add(link.url);
+    out.push(link);
+  }
+  return out;
 }
 
 export interface CanonicalCandidate {

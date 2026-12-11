@@ -9,13 +9,17 @@ import { searchContent, type SearchHit } from '../lib/search';
 import {
   type CanonicalEvent,
   type CanonicalNotice,
+  type UpcomingEventRecord,
+  buildUpcomingEventsListResponse,
   detectRequestedContentType,
+  filterLinksByContentType,
   getEventTemporalStatus,
   isEventCancelBannerActive,
   isEventCancelled,
   isEventWithdrawn,
   isNoticeActiveNow,
   isNoticePubliclyArchived,
+  isUpcomingEventsListQuery,
   normalizeTitleForMatch,
   rankCanonicalCandidates,
 } from '../lib/visibility';
@@ -426,6 +430,57 @@ chatRoutes.post('/api/chat', async (c) => {
     }
   }
 
+  // 4c. Deterministic Upcoming Campus Events List Handler (JM-EVT-01)
+  // Runs BEFORE general campus shortcuts so "upcoming campus events ... scheduled" never falls through to Campus Life.
+  if (isUpcomingEventsListQuery(message)) {
+    const nowIsoList = new Date().toISOString();
+    let sourceOk = false;
+    let listRows: UpcomingEventRecord[] = [];
+    if (c.env?.DB) {
+      try {
+        listRows =
+          (
+            await c.env.DB.prepare(
+              `SELECT e.id, e.slug, e.starts_at, e.ends_at, e.location, e.status,
+                      e.publish_at, e.cancelled_at, e.cancel_until, e.withdrawn_at,
+                      COALESCE(NULLIF(ei.title, ''), en.title, e.slug) AS title,
+                      COALESCE(NULLIF(ei.description, ''), en.description, '') AS description
+               FROM events e
+               LEFT JOIN events_i18n ei ON ei.event_id = e.id AND ei.lang = ?
+               LEFT JOIN events_i18n en ON en.event_id = e.id AND en.lang = 'en'
+               WHERE e.status = 'published'
+               ORDER BY e.starts_at ASC LIMIT 40`,
+            )
+              .bind(lang)
+              .all<UpcomingEventRecord>()
+          ).results ?? [];
+        sourceOk = true;
+      } catch {
+        sourceOk = false;
+      }
+    }
+    const listResp = buildUpcomingEventsListResponse({
+      lang,
+      sourceOk,
+      events: listRows,
+      nowIso: nowIsoList,
+    });
+    const usageId = await logAiUsage(c.env?.DB, {
+      modelId: `canonical:upcoming_events_${listResp.outcome}`,
+      neurons: 0,
+      wasShortcut: true,
+      lang,
+      query: message,
+    });
+    return c.json({
+      id: usageId,
+      answer: listResp.answer,
+      links: listResp.links,
+      llmCalled: false,
+      neuronsUsed: 0,
+    });
+  }
+
   // 5. Zero-neuron deterministic intent shortcut (0 LLM calls; bypass static shortcut on referential follow-ups so LLM uses history)
   const isReferentialFollowUp =
     recentHistory.length > 0 && /\b(that|it|this|those|them|there|same|above|for\s+that|about\s+that)\b|ಅದರ|ಅದಕ್ಕೆ/i.test(message);
@@ -504,10 +559,13 @@ chatRoutes.post('/api/chat', async (c) => {
   let eventsText = '';
   let resultsText = '';
   let matchedNoticeLink: { label: string; url: string } | null = null;
+  let matchedEventLink: { label: string; url: string } | null = null;
+  const approvedCrossLinks: string[] = [];
   let hasLiveEventsInContext = false;
 
   if (c.env?.DB) {
-    // 7a. Live Canonical Notices lookup (always fresh from D1, never stale FTS5)
+    // 7a. Live Canonical Notices lookup (skipped when user explicitly requested an Event — JM-EVT-02)
+    if (requestedType !== 'event') {
     try {
       type ChatNoticeRow = {
         id: string;
@@ -607,6 +665,7 @@ chatRoutes.post('/api/chat', async (c) => {
     } catch {
       // Non-fatal fallback
     }
+    }
 
     // 7b. Live Canonical Events lookup with deterministic temporal status (FRESH-BUG-01)
     // Skip injecting unrelated events when the user explicitly requested a specific Notice
@@ -698,6 +757,27 @@ chatRoutes.post('/api/chat', async (c) => {
               activeLines.push(`- [TYPE: EVENT | STATUS: ${label} | URL: ${evUrl}] ${dt}: ${ev.title} (${ev.location})${desc}`);
             }
           }
+          // Identify exact/strong named event match for verified citation link (JM-EVT-02)
+          const evCandidates = validEvRows.map((ev) => ({
+            entityType: 'event' as const,
+            entityId: ev.id ?? '',
+            title: ev.title,
+            url: ev.id ? `/${lang}/events/${ev.id}` : `/${lang}/events`,
+            snippet: ev.description ?? '',
+          }));
+          const rankedEvs = rankCanonicalCandidates(evCandidates, message, 'event');
+          const normMsgEv = normalizeTitleForMatch(message);
+          const strongEv = rankedEvs.find((e) => {
+            const nt = normalizeTitleForMatch(e.title);
+            if (nt && normMsgEv.includes(nt)) return true;
+            const toks = nt.split(' ').filter((w) => w.length >= 4);
+            const matched = toks.filter((w) => normMsgEv.includes(w)).length;
+            return toks.length >= 2 && matched >= Math.min(3, toks.length);
+          });
+          if (strongEv && strongEv.url) {
+            matchedEventLink = { label: strongEv.title, url: strongEv.url };
+          }
+
           const sections: string[] = [`Verified Events Calendar Link: /${lang}/events`];
           if (activeLines.length > 0) {
             sections.push('Upcoming, In-Progress & Recently Cancelled Events:\n' + activeLines.join('\n'));
@@ -836,9 +916,20 @@ chatRoutes.post('/api/chat', async (c) => {
         const cap = `${v.caption_en} ${v.caption_kn}`.toLowerCase();
         return qLower.split(/\s+/).some((tok) => tok.length >= 4 && cap.includes(tok));
       }), liveUrl);
-  const actionLinks = matchedNoticeLink
-    ? [matchedNoticeLink, ...baseActionLinks.filter((l) => l.url !== matchedNoticeLink!.url)].slice(0, 4)
-    : baseActionLinks;
+  const prioritizedLinks: Array<{ label: string; url: string }> = [];
+  if (matchedNoticeLink && requestedType !== 'event') prioritizedLinks.push(matchedNoticeLink);
+  if (matchedEventLink && requestedType !== 'post') prioritizedLinks.push(matchedEventLink);
+  if (requestedType === 'event') {
+    prioritizedLinks.push({
+      label: lang === 'kn' ? 'ಕಾರ್ಯಕ್ರಮಗಳ ಕ್ಯಾಲೆಂಡರ್' : 'Events Calendar',
+      url: `/${lang}/events`,
+    });
+  }
+  const actionLinks = filterLinksByContentType(
+    [...prioritizedLinks, ...baseActionLinks],
+    requestedType,
+    approvedCrossLinks,
+  ).slice(0, 4);
 
   const usageId = await logAiUsage(c.env?.DB, {
     modelId: usedModel,
