@@ -22,7 +22,7 @@ describe('Pack 2: Captivating Public Site, Slideshow, Ctrl+K Modal, Timeline & S
     const html = await res.text();
     expect(html).toContain('id="stream-finder"');
     expect(html).toContain('name="village"');
-    expect(html).toContain('name="bus_needed"');
+    expect(html).not.toContain('name="bus_needed"');
     expect(html).toContain('name="hostel_needed"');
     expect(html).toContain('https://wa.me/918762564754');
     expect(html).not.toContain('onclick=');

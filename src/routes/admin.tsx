@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
 import type { Env } from '../env';
 import type { AuthVariables } from '../middleware/session';
 import { requirePermission } from '../middleware/require-role';
@@ -27,11 +28,42 @@ import { sanitizeHtml } from '../lib/sanitize';
 import { bumpContentVersion, savePostRevision } from '../lib/content';
 import { AdminLayout } from '../views/AdminLayout';
 import { validateUploadBytes } from '../lib/upload';
+import {
+  buildLoginOtpEmail,
+  generateSixDigitOtp,
+  maskEmailAddress,
+  sendStaffNotification,
+} from '../lib/notify-email';
 
 export const adminRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 const LOCKOUT_THRESHOLD = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
+const OTP_COOKIE_NAME = 'jnv_otp_ch';
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+interface OtpChallengeRecord {
+  userId: string;
+  email: string;
+  fullName: string;
+  role: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+}
+
+function buildOtpChallengeCookie(token: string, isHttps: boolean, clear = false): string {
+  const parts = [
+    `${OTP_COOKIE_NAME}=${clear ? '' : token}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/admin',
+    clear ? 'Max-Age=0' : 'Max-Age=600',
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
 const R2_FREE_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -155,7 +187,9 @@ adminRoutes.get('/login', (c) => {
         </form>
 
         <div class="mt-5 pt-4 border-t border-slate-100 text-[11px] text-slate-500 text-center leading-relaxed">
-          PBKDF2-SHA256 verification · 5-attempt 15-min lockout · D1 audit trail
+          {c.env?.EMAIL_OTP_ENABLED === 'true'
+            ? 'Two-step email OTP verification · PBKDF2-SHA256 · 5-attempt lockout'
+            : 'PBKDF2-SHA256 verification · 5-attempt 15-min lockout · D1 audit trail'}
         </div>
       </div>
     </AdminLayout>,
@@ -201,6 +235,53 @@ adminRoutes.post('/login', async (c) => {
   }
 
   await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(lockKey).run();
+  const isHttps = new URL(c.req.url).protocol === 'https:';
+
+  if (c.env?.EMAIL_OTP_ENABLED === 'true' && c.env?.NOTIFY_EMAIL) {
+    const code = generateSixDigitOtp();
+    const challengeToken = crypto.randomUUID().replace(/-/g, '');
+    const codeHash = await sha256Hex(`${code}|${pepper}`);
+    const challengeKey = `login_otp:${challengeToken}`;
+    const record: OtpChallengeRecord = {
+      userId: user.id,
+      email: user.email,
+      fullName: user.full_name,
+      role: user.role,
+      codeHash,
+      expiresAt: now + OTP_EXPIRY_MS,
+      attempts: 0,
+    };
+
+    await db
+      .prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .bind(challengeKey, JSON.stringify(record), new Date(now).toISOString())
+      .run();
+
+    const siteUrl = c.env?.SITE_URL ?? new URL(c.req.url).origin;
+    const mailResult = await sendStaffNotification(
+      c.env,
+      buildLoginOtpEmail({
+        to: user.email,
+        fullName: user.full_name,
+        code,
+        siteUrl,
+        expiresMinutes: 10,
+      }),
+      { kind: 'login_otp', refCode: 'LOGIN-OTP', targetId: user.id },
+    );
+
+    if (mailResult.status !== 'sent') {
+      await db.prepare('DELETE FROM settings WHERE key = ?').bind(challengeKey).run();
+      return c.redirect(
+        '/admin/login?error=Could+not+send+verification+code.+Ensure+your+email+is+verified+in+Cloudflare.',
+        302,
+      );
+    }
+
+    c.header('Set-Cookie', buildOtpChallengeCookie(challengeToken, isHttps));
+    return c.redirect('/admin/login/verify', 302);
+  }
+
   const ipHash = await sha256Hex(ip);
   const { rawToken } = await createSession(db, user.id, {
     mfaVerified: true,
@@ -212,8 +293,179 @@ adminRoutes.post('/login', async (c) => {
     .bind(`aud_${crypto.randomUUID()}`, user.id, 'LOGIN_SUCCESS', 'user', user.id, JSON.stringify({ email: user.email, role: user.role }))
     .run();
 
-  const isHttps = new URL(c.req.url).protocol === 'https:';
   c.header('Set-Cookie', buildSessionCookie(rawToken, isHttps));
+  return c.redirect('/admin', 302);
+});
+
+adminRoutes.get('/login/verify', async (c) => {
+  const session = c.get('session');
+  if (session) return c.redirect('/admin', 302);
+  const db = c.env?.DB;
+  const challengeToken = getCookie(c, OTP_COOKIE_NAME);
+  if (!db || !challengeToken) {
+    return c.redirect('/admin/login?error=Verification+session+expired.+Please+sign+in+again.', 302);
+  }
+
+  const challengeKey = `login_otp:${challengeToken}`;
+  const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(challengeKey).first<{ value: string }>();
+  if (!row) {
+    const isHttps = new URL(c.req.url).protocol === 'https:';
+    c.header('Set-Cookie', buildOtpChallengeCookie('', isHttps, true));
+    return c.redirect('/admin/login?error=Verification+code+expired.+Please+sign+in+again.', 302);
+  }
+
+  let record: OtpChallengeRecord | null = null;
+  try {
+    record = JSON.parse(row.value) as OtpChallengeRecord;
+  } catch {
+    record = null;
+  }
+
+  if (!record || record.expiresAt < Date.now()) {
+    await db.prepare('DELETE FROM settings WHERE key = ?').bind(challengeKey).run();
+    const isHttps = new URL(c.req.url).protocol === 'https:';
+    c.header('Set-Cookie', buildOtpChallengeCookie('', isHttps, true));
+    return c.redirect('/admin/login?error=Verification+code+expired.+Please+sign+in+again.', 302);
+  }
+
+  const err = c.req.query('error');
+  const maskedEmail = maskEmailAddress(record.email);
+  const remainingAttempts = Math.max(0, OTP_MAX_ATTEMPTS - record.attempts);
+
+  return c.html(
+    <AdminLayout title="Verify Login Code · Jnanavahini Staff" session={null}>
+      <div class="w-full max-w-md bg-white p-8 rounded-2xl border border-slate-200 shadow-lg">
+        <div class="text-center mb-6">
+          <div class="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-forest-800 flex items-center justify-center mx-auto mb-3">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <h1 class="font-heading text-2xl font-bold text-forest-900">Enter Verification Code</h1>
+          <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
+            We sent a 6-digit sign-in code to <strong class="text-forest-900">{maskedEmail}</strong>.
+          </p>
+        </div>
+
+        {err && (
+          <div class="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+            {err}
+          </div>
+        )}
+
+        <form method="post" action="/admin/login/verify" class="space-y-4">
+          <div>
+            <label for="otp_code" class="block text-xs font-semibold text-slate-700 mb-1">6-Digit Code</label>
+            <input
+              id="otp_code"
+              name="code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              pattern="[0-9\s]{6,7}"
+              maxlength={7}
+              required
+              autofocus
+              placeholder="123456"
+              class="w-full border border-slate-300 rounded-xl px-4 py-3 text-center text-2xl font-mono font-bold tracking-[0.3em] text-forest-900 focus:outline-none focus:ring-2 focus:ring-forest-700"
+            />
+          </div>
+          <button
+            type="submit"
+            class="w-full bg-forest-900 hover:bg-forest-800 text-white py-2.5 rounded-xl font-semibold text-sm transition-colors cursor-pointer"
+          >
+            Verify &amp; Sign In
+          </button>
+        </form>
+
+        <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs">
+          <a href="/admin/login" class="font-semibold text-forest-800 hover:text-forest-950 hover:underline">
+            ← Back to Login
+          </a>
+          <span class="text-[11px] text-slate-500">
+            Valid 10 min · {remainingAttempts} attempts left
+          </span>
+        </div>
+      </div>
+    </AdminLayout>,
+  );
+});
+
+adminRoutes.post('/login/verify', async (c) => {
+  const db = c.env?.DB;
+  const isHttps = new URL(c.req.url).protocol === 'https:';
+  const challengeToken = getCookie(c, OTP_COOKIE_NAME);
+  if (!db || !challengeToken) {
+    return c.redirect('/admin/login?error=Verification+session+expired.+Please+sign+in+again.', 302);
+  }
+
+  const challengeKey = `login_otp:${challengeToken}`;
+  const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(challengeKey).first<{ value: string }>();
+  if (!row) {
+    c.header('Set-Cookie', buildOtpChallengeCookie('', isHttps, true));
+    return c.redirect('/admin/login?error=Verification+code+expired.+Please+sign+in+again.', 302);
+  }
+
+  let record: OtpChallengeRecord | null = null;
+  try {
+    record = JSON.parse(row.value) as OtpChallengeRecord;
+  } catch {
+    record = null;
+  }
+
+  const now = Date.now();
+  if (!record || record.expiresAt < now) {
+    await db.prepare('DELETE FROM settings WHERE key = ?').bind(challengeKey).run();
+    c.header('Set-Cookie', buildOtpChallengeCookie('', isHttps, true));
+    return c.redirect('/admin/login?error=Verification+code+expired.+Please+sign+in+again.', 302);
+  }
+
+  const form = await c.req.parseBody();
+  const submittedCode = String(form.code ?? '').replace(/\s+/g, '').trim();
+  const pepper = c.env?.SESSION_PEPPER ?? '';
+  const submittedHash = await sha256Hex(`${submittedCode}|${pepper}`);
+
+  if (!/^\d{6}$/.test(submittedCode) || submittedHash !== record.codeHash) {
+    const nextAttempts = record.attempts + 1;
+    if (nextAttempts >= OTP_MAX_ATTEMPTS) {
+      await db.prepare('DELETE FROM settings WHERE key = ?').bind(challengeKey).run();
+      c.header('Set-Cookie', buildOtpChallengeCookie('', isHttps, true));
+      return c.redirect('/admin/login?error=Too+many+incorrect+codes.+Please+sign+in+again.', 302);
+    }
+    const updated: OtpChallengeRecord = { ...record, attempts: nextAttempts };
+    await db
+      .prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .bind(challengeKey, JSON.stringify(updated), new Date(now).toISOString())
+      .run();
+    const left = OTP_MAX_ATTEMPTS - nextAttempts;
+    return c.redirect(
+      `/admin/login/verify?error=Invalid+verification+code.+${left}+${left === 1 ? 'attempt' : 'attempts'}+remaining.`,
+      302,
+    );
+  }
+
+  await db.prepare('DELETE FROM settings WHERE key = ?').bind(challengeKey).run();
+  const ip = c.req.header('CF-Connecting-IP') ?? 'local';
+  const ipHash = await sha256Hex(ip);
+  const { rawToken } = await createSession(db, record.userId, {
+    mfaVerified: true,
+    ipHash,
+    userAgent: c.req.header('User-Agent') ?? '',
+  });
+  await db
+    .prepare('INSERT INTO audit_log (id, actor_user_id, action, target_type, target_id, meta_json) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(
+      `aud_${crypto.randomUUID()}`,
+      record.userId,
+      'LOGIN_SUCCESS',
+      'user',
+      record.userId,
+      JSON.stringify({ email: record.email, role: record.role, otpVerified: true }),
+    )
+    .run();
+
+  c.header('Set-Cookie', buildSessionCookie(rawToken, isHttps));
+  c.header('Set-Cookie', buildOtpChallengeCookie('', isHttps, true), { append: true });
   return c.redirect('/admin', 302);
 });
 

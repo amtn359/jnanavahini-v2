@@ -40,7 +40,7 @@ describe('Phase 3: SSR Bilingual Public Site, SEO & v1 301 Redirects', () => {
   it('renders admissions rural fields + WhatsApp CTA and 10-field alumni form without Contribution/Mentorship', async () => {
     const admHtml = await (await app.request('/en/admissions', {}, mockEnv)).text();
     expect(admHtml).toContain('name="village"');
-    expect(admHtml).toContain('name="bus_needed"');
+    expect(admHtml).not.toContain('name="bus_needed"');
     expect(admHtml).toContain('name="hostel_needed"');
     expect(admHtml).toContain('https://wa.me/918762564754');
 

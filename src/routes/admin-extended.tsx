@@ -464,6 +464,7 @@ const SETTING_KEYS = [
   'instagram_url',
   'whatsapp_channel_url',
   'youtube_channel_url',
+  'show_school_bus_option',
 ] as const;
 
 adminExtendedRoutes.get('/settings', requirePermission('settings:manage'), async (c) => {
@@ -607,6 +608,25 @@ adminExtendedRoutes.get('/settings', requirePermission('settings:manage'), async
             </div>
           </div>
 
+          <div class="pt-3 border-t border-slate-100">
+            <h3 class="text-xs font-bold text-forest-900 mb-2">Admissions Form Options</h3>
+            <label class="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                name="show_school_bus_option"
+                value="1"
+                checked={s.get('show_school_bus_option') === '1' || s.get('show_school_bus_option') === 'true'}
+                class="mt-0.5 w-4 h-4 accent-forest-900"
+              />
+              <span>
+                <span class="block text-xs font-semibold text-forest-900">Show "School Bus Needed?" field on Admissions form</span>
+                <span class="block text-[11px] text-slate-500 mt-0.5">
+                  Keep unchecked while school bus transport is not currently offered. Enable anytime to display the dropdown on English &amp; Kannada Admissions pages.
+                </span>
+              </span>
+            </label>
+          </div>
+
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold cursor-pointer">
             Save &amp; Publish Site Stats
           </button>
@@ -647,7 +667,7 @@ adminExtendedRoutes.post('/settings', requirePermission('settings:manage'), asyn
   }
   const nowIso = new Date().toISOString();
   const stmts = SETTING_KEYS.map((key) => {
-    const val = key === 'livestream_active' ? (form[key] ? '1' : '0') : String(form[key] ?? '').trim();
+    const val = key === 'livestream_active' || key === 'show_school_bus_option' ? (form[key] ? '1' : '0') : String(form[key] ?? '').trim();
     return c.env.DB.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)').bind(key, val, nowIso);
   });
   stmts.push(

@@ -50,6 +50,7 @@ formRoutes.post('/api/forms/admissions', async (c) => {
   const d = parsed.data;
   const siteUrl = c.env?.SITE_URL || 'https://jnanavahinikoppa.in';
 
+  let showBusOption = false;
   if (c.env?.DB) {
     await c.env.DB.prepare(
       `INSERT INTO leads (id, ref_code, kind, student_name, parent_name, phone, email, wing_slug, village, bus_needed, hostel_needed, source, guardian_consent, stage)
@@ -69,6 +70,14 @@ formRoutes.post('/api/forms/admissions', async (c) => {
         d.source || 'website',
       )
       .run();
+
+    try {
+      const busSetting = await c.env.DB.prepare("SELECT value FROM settings WHERE key = 'show_school_bus_option'")
+        .first<{ value: string }>();
+      showBusOption = busSetting?.value === '1' || busSetting?.value === 'true';
+    } catch {
+      showBusOption = false;
+    }
   }
 
   const emailDraft = buildAdmissionEmail({
@@ -81,6 +90,7 @@ formRoutes.post('/api/forms/admissions', async (c) => {
     village: d.village,
     busNeeded: d.bus_needed,
     hostelNeeded: d.hostel_needed,
+    showBusOption,
     source: d.source || 'website',
     siteUrl,
   });
@@ -108,19 +118,30 @@ formRoutes.post('/api/forms/admissions', async (c) => {
         siteUrl,
       }}
     >
-      <div class="bg-white p-8 rounded-xl border border-forest-600 max-w-xl mx-auto">
-        <h1 class="text-2xl font-bold text-forest-900 mb-3">
+      <div class="bg-white p-8 rounded-2xl border border-forest-600 max-w-xl mx-auto shadow-sm">
+        <span class="inline-block text-xs font-bold uppercase tracking-wider bg-emerald-50 text-forest-800 px-3 py-1 rounded-full mb-3">
+          {lang === 'kn' ? 'ದೃಢೀಕರಣ' : 'Confirmation'} · {refCode}
+        </span>
+        <h1 class="font-heading text-2xl font-bold text-forest-900 mb-3">
           {lang === 'kn' ? 'ನಿಮ್ಮ ಪ್ರವೇಶಾತಿ ವಿಚಾರಣೆ ಯಶಸ್ವಿಯಾಗಿ ಸಲ್ಲಿಕೆಯಾಗಿದೆ!' : 'Admission Enquiry Received!'}
         </h1>
-        <p class="mb-2">
-          Reference Code: <strong class="text-saffron-700">{refCode}</strong>
+        <p class="mb-2 text-sm text-slate-800">
+          {lang === 'kn' ? 'ಉಲ್ಲೇಖ ಸಂಖ್ಯೆ:' : 'Reference Code:'}{' '}
+          <strong class="text-saffron-700">{refCode}</strong>
         </p>
-        <p class="text-sm text-slate-700 mb-6">
-          Our Koppa admissions desk will contact you within 1 working day. For faster assistance, message us directly on WhatsApp:
+        <p class="text-sm text-slate-700 mb-6 leading-relaxed">
+          {lang === 'kn'
+            ? 'ನಮ್ಮ ಕೊಪ್ಪ ಪ್ರವೇಶಾತಿ ಕಚೇರಿಯು 1 ಕೆಲಸದ ದಿನದೊಳಗೆ ನಿಮ್ಮನ್ನು ಸಂಪರ್ಕಿಸುತ್ತದೆ. ತ್ವರಿತ ಸಹಾಯಕ್ಕಾಗಿ ನೇರವಾಗಿ ವಾಟ್ಸಾಪ್‌ನಲ್ಲಿ ಸಂದೇಶ ಕಳುಹಿಸಿ:'
+            : 'Our Koppa admissions desk will contact you within 1 working day. For faster assistance, message us directly on WhatsApp:'}
         </p>
-        <a href={waHref} rel="noopener noreferrer" class="inline-block bg-forest-900 text-white font-semibold px-5 py-2.5 rounded-lg">
-          Continue on WhatsApp ({refCode})
-        </a>
+        <div class="flex flex-wrap items-center gap-3">
+          <a href={waHref} rel="noopener noreferrer" class="inline-flex items-center justify-center bg-forest-900 hover:bg-forest-800 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors">
+            {lang === 'kn' ? `ವಾಟ್ಸಾಪ್‌ನಲ್ಲಿ ಮುಂದುವರಿಸಿ (${refCode})` : `Continue on WhatsApp (${refCode})`}
+          </a>
+          <a href={`/${lang}/admissions`} class="inline-flex items-center gap-1.5 border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-semibold px-4 py-2.5 rounded-xl transition-colors">
+            ← {lang === 'kn' ? 'ಪ್ರವೇಶಾತಿ ಪುಟಕ್ಕೆ ಹಿಂತಿರುಗಿ' : 'Back to Admissions'}
+          </a>
+        </div>
       </div>
     </PublicLayout>,
     201,
@@ -179,11 +200,14 @@ formRoutes.post('/api/forms/alumni', async (c) => {
         siteUrl: c.env?.SITE_URL || 'https://jnanavahinikoppa.in',
       }}
     >
-      <div class="bg-white p-8 rounded-xl border border-forest-600 max-w-xl mx-auto">
-        <h1 class="text-2xl font-bold text-forest-900 mb-3">
+      <div class="bg-white p-8 rounded-2xl border border-forest-600 max-w-xl mx-auto shadow-sm space-y-4">
+        <span class="inline-block text-xs font-bold uppercase tracking-wider bg-emerald-50 text-forest-800 px-3 py-1 rounded-full">
+          {lang === 'kn' ? 'ನೋಂದಣಿ ದೃಢೀಕರಣ' : 'Registration Confirmed'} · {d.batch_year}
+        </span>
+        <h1 class="font-heading text-2xl font-bold text-forest-900">
           {lang === 'kn' ? 'ಪೂರ್ವಛಾತ್ರ ಪರಿಷತ್ ಬಳಗಕ್ಕೆ ಸ್ವಾಗತ!' : 'Welcome to Poorvachatra Parishat!'}
         </h1>
-        <p class="text-slate-700">
+        <p class="text-sm text-slate-700 leading-relaxed">
           {lang === 'kn' ? (
             <>
               ಧನ್ಯವಾದಗಳು, <strong>{d.full_name}</strong> (ಬ್ಯಾಚ್ {d.batch_year}). ರಜತ ಮಹೋತ್ಸವದ ಮಾಹಿತಿಗಾಗಿ ನಿಮ್ಮ ವಿವರವನ್ನು ದಾಖಲಿಸಲಾಗಿದೆ.
@@ -194,6 +218,14 @@ formRoutes.post('/api/forms/alumni', async (c) => {
             </>
           )}
         </p>
+        <div class="pt-2 flex flex-wrap items-center gap-3">
+          <a href={`/${lang}/alumni`} class="inline-flex items-center gap-1.5 bg-forest-900 hover:bg-forest-800 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors">
+            ← {lang === 'kn' ? 'ಹಳೆಯ ವಿದ್ಯಾರ್ಥಿಗಳ ಪುಟಕ್ಕೆ ಹಿಂತಿರುಗಿ' : 'Back to Alumni'}
+          </a>
+          <a href={`/${lang}`} class="inline-flex items-center gap-1.5 border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-semibold px-4 py-2.5 rounded-xl transition-colors">
+            {lang === 'kn' ? 'ಮುಖಪುಟ' : 'Home'}
+          </a>
+        </div>
       </div>
     </PublicLayout>,
     201,

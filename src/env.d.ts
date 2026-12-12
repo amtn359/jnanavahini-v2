@@ -23,8 +23,9 @@ export interface Env {
   SITE_URL: string;
   ENABLE_PAID_FEATURES: 'true' | 'false';
 
-  // Native Cloudflare Email Routing / send_email notification controls
+  // Native Cloudflare Email Routing / send_email notification & OTP controls
   EMAIL_NOTIFICATIONS_ENABLED?: 'true' | 'false';
+  EMAIL_OTP_ENABLED?: 'true' | 'false';
   EMAIL_FROM?: string;
   EMAIL_TEST_OVERRIDE?: string;
 

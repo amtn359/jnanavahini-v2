@@ -1935,8 +1935,19 @@ publicRoutes.get('/:lang{(en|kn)}/wings/:slug', async (c) => {
   );
 });
 
-publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
+publicRoutes.get('/:lang{(en|kn)}/admissions', async (c) => {
   const lang = parseLang(c.req.param('lang'));
+  let showSchoolBus = false;
+  if (c.env?.DB) {
+    try {
+      const busRow = await c.env.DB
+        .prepare("SELECT value FROM settings WHERE key = 'show_school_bus_option'")
+        .first<{ value: string }>();
+      showSchoolBus = busRow?.value === '1' || busRow?.value === 'true';
+    } catch {
+      showSchoolBus = false;
+    }
+  }
   const waNum = SITE_CONFIG.contacts.puc.whatsappNumber;
   const waHref = `https://wa.me/${waNum}?text=${encodeURIComponent('Hello Jnanavahini Koppa, I would like admission details for 2026-27.')}`;
 
@@ -2060,7 +2071,7 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
               <input id="village" name="village" autocomplete="address-level2" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
             </div>
           </div>
-          <div class="grid md:grid-cols-3 gap-4">
+          <div class={showSchoolBus ? 'grid md:grid-cols-3 gap-4' : 'grid md:grid-cols-2 gap-4'}>
             <div>
               <label class="block text-sm font-medium mb-1" for="wing_slug">{lang === 'kn' ? 'ವಿಭಾಗ (Wing)' : 'Wing'}</label>
               <select id="wing_slug" name="wing_slug" required class="w-full border rounded px-3 py-2 bg-white">
@@ -2072,13 +2083,15 @@ publicRoutes.get('/:lang{(en|kn)}/admissions', (c) => {
                 <option value="navachetana">{t(lang, 'wing.navachetana')}</option>
               </select>
             </div>
-            <div>
-              <label class="block text-sm font-medium mb-1" for="bus_needed">{lang === 'kn' ? 'ಶಾಲಾ ಬಸ್ ಬೇಕೇ?' : 'School Bus Needed?'}</label>
-              <select id="bus_needed" name="bus_needed" class="w-full border rounded px-3 py-2 bg-white">
-                <option value="No">{lang === 'kn' ? 'ಬೇಡ (No)' : 'No'}</option>
-                <option value="Yes">{lang === 'kn' ? 'ಬೇಕು (Yes)' : 'Yes'}</option>
-              </select>
-            </div>
+            {showSchoolBus ? (
+              <div>
+                <label class="block text-sm font-medium mb-1" for="bus_needed">{lang === 'kn' ? 'ಶಾಲಾ ಬಸ್ ಬೇಕೇ?' : 'School Bus Needed?'}</label>
+                <select id="bus_needed" name="bus_needed" class="w-full border rounded px-3 py-2 bg-white">
+                  <option value="No">{lang === 'kn' ? 'ಬೇಡ (No)' : 'No'}</option>
+                  <option value="Yes">{lang === 'kn' ? 'ಬೇಕು (Yes)' : 'Yes'}</option>
+                </select>
+              </div>
+            ) : null}
             <div id="hostel-field-wrap" class="hidden">
               <label class="block text-sm font-medium mb-1" for="hostel_needed">{lang === 'kn' ? 'ಪಿಯು ಹಾಸ್ಟೆಲ್ ಬೇಕೇ?' : 'PU Hostel Needed?'}</label>
               <select id="hostel_needed" name="hostel_needed" class="w-full border rounded px-3 py-2 bg-white">

@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildAdmissionEmail,
   buildContactEmail,
+  buildLoginOtpEmail,
   buildRfc5322Message,
   encodeMimeSubject,
+  generateSixDigitOtp,
+  maskEmailAddress,
   resolveAdmissionRecipient,
   resolveContactRecipient,
   sendStaffNotification,
@@ -19,7 +22,7 @@ function decodeMimeSubject(raw: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-describe('Native Cloudflare send_email Staff Notifications', () => {
+describe('Native Cloudflare send_email Staff Notifications & Login OTP', () => {
   it('routes PU College wings to PU email and all School wings to School email', () => {
     expect(resolveAdmissionRecipient('puc').to).toBe('jnanavahinipu@gmail.com');
     expect(resolveAdmissionRecipient('puc-science').to).toBe('jnanavahinipu@gmail.com');
@@ -33,7 +36,45 @@ describe('Native Cloudflare send_email Staff Notifications', () => {
     expect(resolveAdmissionRecipient('navachetana').to).toBe('jnanavahinihighschool@gmail.com');
   });
 
-  it('routes contact & photo-removal requests to Seva Vahini Trust email with urgent prefix for photo-removal', () => {
+  it('builds branded HTML + plain-text Admission emails with /admin/leads CTA, Call/WhatsApp links, and optional Bus Needed row', () => {
+    const hiddenBusDraft = buildAdmissionEmail({
+      refCode: 'JNV-2026-418702',
+      studentName: 'Aarav',
+      parentName: 'Prakash',
+      phone: '9876543210',
+      wingSlug: 'primary',
+      village: 'Koppa',
+      busNeeded: 'No',
+      hostelNeeded: 'No',
+      showBusOption: false,
+      siteUrl: 'https://staging.jnanavahinikoppa.in',
+    });
+
+    expect(hiddenBusDraft.body).toContain('https://staging.jnanavahinikoppa.in/admin/leads');
+    expect(hiddenBusDraft.body).not.toContain('Bus Needed');
+    expect(hiddenBusDraft.html).toContain('https://staging.jnanavahinikoppa.in/admin/leads');
+    expect(hiddenBusDraft.html).toContain('tel:+919876543210');
+    expect(hiddenBusDraft.html).toContain('https://wa.me/919876543210');
+    expect(hiddenBusDraft.html).not.toContain('School Bus Needed');
+
+    const shownBusDraft = buildAdmissionEmail({
+      refCode: 'JNV-2026-418703',
+      studentName: 'Aarav',
+      parentName: 'Prakash',
+      phone: '9876543210',
+      wingSlug: 'primary',
+      village: 'Koppa',
+      busNeeded: 'Yes',
+      hostelNeeded: 'No',
+      showBusOption: true,
+      siteUrl: 'https://staging.jnanavahinikoppa.in',
+    });
+
+    expect(shownBusDraft.body).toContain('Bus Needed     : Yes');
+    expect(shownBusDraft.html).toContain('School Bus Needed');
+  });
+
+  it('routes contact & photo-removal requests to Seva Vahini Trust email with /admin/messages CTA and crimson urgent styling', () => {
     const urgentTarget = resolveContactRecipient('photo-removal');
     expect(urgentTarget.to).toBe('sevavahinitrust@gmail.com');
     expect(urgentTarget.urgent).toBe(true);
@@ -50,6 +91,9 @@ describe('Native Cloudflare send_email Staff Notifications', () => {
     expect(urgentEmail.to).toBe('sevavahinitrust@gmail.com');
     expect(urgentEmail.subject).toContain('[URGENT: Photo Removal]');
     expect(urgentEmail.replyTo).toBe('ramesh@example.com');
+    expect(urgentEmail.body).toContain('https://staging.jnanavahinikoppa.in/admin/messages');
+    expect(urgentEmail.html).toContain('#991b1b');
+    expect(urgentEmail.html).toContain('Open Messages Inbox');
 
     const generalEmail = buildContactEmail({
       refCode: 'JNV-2026-000124',
@@ -61,10 +105,11 @@ describe('Native Cloudflare send_email Staff Notifications', () => {
     });
     expect(generalEmail.to).toBe('sevavahinitrust@gmail.com');
     expect(generalEmail.subject).toContain('[Website Contact]');
+    expect(generalEmail.html).toContain('#14532d');
   });
 
-  it('sanitizes CRLF header injection and encodes non-ASCII Kannada subjects in RFC 2047 UTF-8 Base64', () => {
-    const raw = buildRfc5322Message({
+  it('builds multipart/alternative MIME when HTML is provided and sanitizes CRLF header injection', () => {
+    const rawPlain = buildRfc5322Message({
       from: 'noreply@jnanavahinikoppa.in',
       fromName: 'Jnanavahini Koppa',
       to: 'jnanavahinipu@gmail.com',
@@ -74,18 +119,69 @@ describe('Native Cloudflare send_email Staff Notifications', () => {
       now: new Date('2026-12-11T10:00:00Z'),
     });
 
-    const headerBlock = raw.split('\r\n\r\n')[0] ?? '';
+    const headerBlock = rawPlain.split('\r\n\r\n')[0] ?? '';
     expect(headerBlock).not.toContain('\nBcc:');
     expect(headerBlock).toContain('Subject: Enquiry Bcc: attacker@evil.com');
-    expect(headerBlock).not.toContain('Reply-To:'); // Rejected as invalid email after CRLF strip
-    expect(raw).toContain('\r\n\r\nLine 1\r\nLine 2\r\n');
+    expect(headerBlock).not.toContain('Reply-To:');
+    expect(rawPlain).toContain('\r\n\r\nLine 1\r\nLine 2\r\n');
+
+    const rawMultipart = buildRfc5322Message({
+      from: 'noreply@jnanavahinikoppa.in',
+      fromName: 'Jnanavahini Koppa',
+      to: 'jnanavahinipu@gmail.com',
+      subject: 'Branded Test',
+      body: 'Plain fallback',
+      html: '<html><body><h1>Hello</h1></body></html>',
+      now: new Date('2026-12-11T10:00:00Z'),
+    });
+    expect(rawMultipart).toContain('Content-Type: multipart/alternative;');
+    expect(rawMultipart).toContain('Content-Type: text/plain; charset=UTF-8');
+    expect(rawMultipart).toContain('Content-Type: text/html; charset=UTF-8');
+    expect(rawMultipart).toContain('<h1>Hello</h1>');
 
     const kannadaSubject = encodeMimeSubject('ಪ್ರವೇಶಾತಿ ವಿಚಾರಣೆ — ರವಿ');
     expect(kannadaSubject.startsWith('=?UTF-8?B?')).toBe(true);
     expect(kannadaSubject.endsWith('?=')).toBe(true);
   });
 
-  it('skips sending when EMAIL_NOTIFICATIONS_ENABLED is not true', async () => {
+  it('generates 6-digit OTP codes, masks emails, and gates login_otp on EMAIL_OTP_ENABLED', async () => {
+    const code = generateSixDigitOtp();
+    expect(code).toMatch(/^\d{6}$/);
+    expect(maskEmailAddress('narayana@gmail.com')).toBe('na*****@gmail.com');
+    expect(maskEmailAddress('ab@example.com')).toBe('a*@example.com');
+
+    const otpDraft = buildLoginOtpEmail({
+      to: 'admin@jnanavahinikoppa.in',
+      fullName: 'Principal',
+      code: '482913',
+      siteUrl: 'https://staging.jnanavahinikoppa.in',
+      expiresMinutes: 10,
+    });
+    expect(otpDraft.subject).toContain('482913');
+    expect(otpDraft.body).toContain('482 913');
+    expect(otpDraft.html).toContain('482 913');
+
+    const sendSpy = vi.fn().mockResolvedValue(undefined);
+    const skipped = await sendStaffNotification(
+      { EMAIL_NOTIFICATIONS_ENABLED: 'true', EMAIL_OTP_ENABLED: 'false', NOTIFY_EMAIL: { send: sendSpy } },
+      otpDraft,
+      { kind: 'login_otp', refCode: 'LOGIN-OTP', targetId: 'usr_1' },
+      { createMessage: (from, to, raw) => ({ from, to, raw }) },
+    );
+    expect(skipped.status).toBe('skipped');
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    const sent = await sendStaffNotification(
+      { EMAIL_OTP_ENABLED: 'true', NOTIFY_EMAIL: { send: sendSpy } },
+      otpDraft,
+      { kind: 'login_otp', refCode: 'LOGIN-OTP', targetId: 'usr_1' },
+      { createMessage: (from, to, raw) => ({ from, to, raw }) },
+    );
+    expect(sent.status).toBe('sent');
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips admission/contact notifications when EMAIL_NOTIFICATIONS_ENABLED is not true', async () => {
     const sendSpy = vi.fn().mockResolvedValue(undefined);
     const draft = buildAdmissionEmail({
       refCode: 'JNV-2026-000200',
