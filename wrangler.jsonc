@@ -94,16 +94,18 @@
 				"ENVIRONMENT": "production",
 				"SITE_URL": "https://jnanavahinikoppa.in",
 				"ENABLE_PAID_FEATURES": "false",
-				"EMAIL_NOTIFICATIONS_ENABLED": "false",
-				"EMAIL_OTP_ENABLED": "false",
+				"EMAIL_NOTIFICATIONS_ENABLED": "true",
+				"EMAIL_OTP_ENABLED": "true",
 				"EMAIL_FROM": "noreply@jnanavahinikoppa.in",
-				"EMAIL_TEST_OVERRIDE": "1ms19cs012@gmail.com"
 			},
 			"send_email": [
 			{
 				"name": "NOTIFY_EMAIL",
 				"allowed_destination_addresses": [
-					"1ms19cs012@gmail.com"
+					"jnanavahinihighschool@gmail.com",
+                    "jnanavahinipu@gmail.com",
+                    "sevavahinitrust@gmail.com",
+                    "1ms19cs012@gmail.com"
 				]
 			}
 			],
